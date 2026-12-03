@@ -9,11 +9,16 @@
     middleC: '#a4161a',
   };
   const VISIBLE_SECONDS = 3; // real seconds of music shown above the keyboard
-  const BAR_H = 30;          // chord-name bar under the keys
+  const LYR_H = 44;          // lyrics bar under the keys (only when the song has lyrics)
   const FONT = '-apple-system, "Segoe UI", sans-serif';
 
   let canvas, ctx, W = 0, H = 0, dpr = 1;
   let geo = null;
+  let barH = 0;     // height of the lyrics bar this frame (0 = no bar)
+  let inVideo = false; // drawing a video frame (drawTo), not the app's own canvas
+  let lyricsOk = true; // video frames can turn the lyrics bar off
+  let ui = 1;       // size of lines and text: 1 on screen, bigger for video frames
+  let txt = 1;      // extra boost for note names, so they read well in a video
 
   function resize() {
     dpr = window.devicePixelRatio || 1;
@@ -25,7 +30,7 @@
   }
 
   function layout(lo, hi) {
-    const kbH = Math.max(80, Math.min(170, H * 0.26));
+    const kbH = Math.max(80 * ui, Math.min(170 * ui, H * 0.26));
     const whites = [];
     for (let m = lo; m <= hi; m++) if (!P.isBlack(m)) whites.push(m);
     const ww = W / whites.length;
@@ -35,7 +40,7 @@
     for (let m = lo; m <= hi; m++) {
       if (P.isBlack(m) && keys[m - 1]) keys[m] = { x: keys[m - 1].x + ww - bw / 2, w: bw, black: true };
     }
-    const barTop = H - BAR_H;
+    const barTop = H - barH;
     return { lo, hi, keys, kbTop: barTop - kbH, kbH, barTop, ww, W, H };
   }
 
@@ -59,6 +64,90 @@
     return x0 < x1 ? [x0, x1] : null;
   }
 
+  // Lyrics bar, karaoke style: the current line, sung syllables white, the one being sung blue, the rest dim.
+  function drawLyrics(S, top, big) {
+    const L = S.song.lyrics || [], lines = S.song.lyricLines || [], t = S.time;
+    ctx.fillStyle = '#0d0f14';
+    ctx.fillRect(0, top, W, barH);
+    ctx.fillStyle = '#2f3442';
+    ctx.fillRect(0, top, W, Math.max(1, Math.round(ui)));
+    if (!L.length || !lines.length) {
+      ctx.font = `400 ${14 * ui}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = S.lyricEditing ? '#6b7282' : '#3d4352';
+      ctx.fillText(S.lyricEditing ? 'No words yet: click a note (or a rest) in the sheet music to add one' : 'No lyrics', W / 2, top + barH / 2 + ui);
+      return;
+    }
+    // the last syllable that has started
+    let lo = 0, hi = L.length - 1, cur = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (L[mid].t <= t + 0.02) { cur = mid; lo = mid + 1; } else hi = mid - 1; }
+    let li = cur >= 0 ? L[cur].line : 0;
+    const nx = L[cur + 1];
+    // Keep a sung line up until the next one is nearly due, so its last word doesn't vanish the
+    // moment it's sung. The shorter the pause between lines, the later the switch. In a long
+    // break (an instrumental), the next line appears 2.5 s after this one ends, to read ahead.
+    if (cur >= 0 && nx && nx.line !== li) {
+      const rest = nx.t - L[cur].end;
+      // ...and the line's last word always gets at least 80% of its time on screen
+      const lead = Math.min(0.9 * S.tempo, Math.max(0.25 * S.tempo, 0.4 * rest), 0.2 * (nx.t - L[cur].t));
+      if (nx.t - t < lead || (rest > 4 && t > L[cur].end + 2.5)) li = nx.line;
+    }
+    const ln = lines[li];
+    const pieces = [];
+    for (let i = ln.from; i <= ln.to; i++) pieces.push({ i, text: L[i].text + (i < ln.to && !L[i].joinNext ? ' ' : '') });
+    let fs = 19 * ui * (big ? 1.25 : 1);
+    const pad = (big ? 16 : 122) * ui; // on screen, keep clear of the Edit lyrics button on the left
+    ctx.font = `600 ${fs}px ${FONT}`;
+    let total = pieces.reduce((w, p) => w + ctx.measureText(p.text).width, 0);
+    if (total > W - pad * 2) { fs *= (W - pad * 2) / total; ctx.font = `600 ${fs}px ${FONT}`; total = pieces.reduce((w, p) => w + ctx.measureText(p.text).width, 0); }
+    const y = top + barH / 2 + ui;
+    let x = (W - total) / 2;
+    const left = x, right = x + total;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (const p of pieces) {
+      const now = p.i === cur;
+      const own = L[p.i].color; // a colour picked in the lyrics editor
+      if (own) {
+        ctx.fillStyle = own;
+        ctx.globalAlpha = p.i <= cur ? 1 : 0.55;
+        if (now) { ctx.shadowColor = own; ctx.shadowBlur = 16 * ui; }
+      } else {
+        ctx.fillStyle = p.i < cur ? '#e8eaf0' : now ? '#4f9dff' : '#6b7282';
+        if (now) { ctx.shadowColor = 'rgba(79,157,255,0.5)'; ctx.shadowBlur = 12 * ui; }
+      }
+      ctx.fillText(p.text, x, y);
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
+      x += ctx.measureText(p.text).width;
+    }
+    // a small label on the left, and the next line faintly on the right, when there's room
+    ctx.font = `600 ${12 * ui * (big ? 1.2 : 1)}px ${FONT}`;
+    const tag = '♪ LYRICS';
+    const tagW = ctx.measureText(tag).width;
+    if (big && left > tagW + 28 * ui) { ctx.fillStyle = '#6b7282'; ctx.fillText(tag, 14 * ui, y); } // on screen the Edit lyrics button sits here
+    const next = lines[li + 1];
+    if (next) {
+      ctx.font = `400 ${13 * ui * (big ? 1.2 : 1)}px ${FONT}`;
+      const gap = 36 * ui;
+      const room = W - pad - (right + gap);
+      if (room >= 90 * ui) {
+        let s = '';
+        for (let i = next.from; i <= next.to; i++) s += L[i].text + (i < next.to && !L[i].joinNext ? ' ' : '');
+        if (ctx.measureText(s).width > room) {
+          s += '…';
+          while (s.length > 2 && ctx.measureText(s).width > room) s = s.replace(/\s*\S*…$/, '…');
+        }
+        if (ctx.measureText(s).width <= room && s !== '…') {
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#525a6a';
+          ctx.fillText(s, right + gap, y);
+        }
+      }
+    }
+  }
+
   P.Renderer = {
     init(c) {
       canvas = c;
@@ -67,10 +156,24 @@
       new ResizeObserver(resize).observe(c);
     },
     get geometry() { return geo; },
+    visibleSeconds: VISIBLE_SECONDS,
+    // Draw one frame into another 2D context (used for video export). o: { width, height, scale, textScale, lyrics }
+    drawTo(c2d, S, nowMs, o) {
+      const saved = [ctx, W, H, dpr, geo, barH, ui, txt, lyricsOk];
+      ctx = c2d; W = o.width; H = o.height; dpr = 1; geo = null;
+      lyricsOk = !!o.lyrics; ui = o.scale || 1; txt = o.textScale || 1; inVideo = true;
+      try { this.draw(S, nowMs); } finally { [ctx, W, H, dpr, geo, barH, ui, txt, lyricsOk] = saved; inVideo = false; }
+    },
 
     draw(S, nowMs) {
       if (!W || !H) return;
-      if (!geo || geo.lo !== S.range.lo || geo.hi !== S.range.hi || geo.W !== W || geo.H !== H) geo = layout(S.range.lo, S.range.hi);
+      const big = txt > 1; // video frames: a slightly bigger lyrics bar
+      // (while the lyrics editor is open the bar always shows, even for a song with no words yet; and in the app
+      // it stays for any song whose words can be edited, so the Edit lyrics button keeps its place)
+      const editable = !inVideo && S.song && S.song.applyLyrics && /^lib:/.test(S.songKey || '') && P.Sheet && P.Sheet.ready;
+      const hasLyrics = lyricsOk && S.song && (S.lyricEditing || (S.opts.lyrics !== false && (editable || (S.song.lyrics && S.song.lyrics.length))));
+      barH = hasLyrics ? Math.round(LYR_H * ui * (big ? 1.2 : 1)) : 0;
+      if (!geo || geo.lo !== S.range.lo || geo.hi !== S.range.hi || geo.W !== W || geo.H !== H || geo.barTop !== H - barH) geo = layout(S.range.lo, S.range.hi);
       const { keys, kbTop, kbH, barTop } = geo;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = '#12141b';
@@ -83,7 +186,7 @@
         if (k.black) { ctx.fillStyle = 'rgba(255,255,255,0.018)'; ctx.fillRect(k.x, 0, k.w, kbTop); }
         else if (m % 12 === 0) {
           ctx.fillStyle = m === 60 ? 'rgba(164,22,26,0.4)' : 'rgba(255,255,255,0.07)';
-          ctx.fillRect(Math.round(k.x), 0, 1, kbTop);
+          ctx.fillRect(Math.round(k.x), 0, Math.max(1, Math.round(ui)), kbTop);
         }
       }
 
@@ -97,7 +200,7 @@
         for (const b of S.song.bars) {
           const y = yOf(b);
           if (y < -2 || y > kbTop) continue;
-          ctx.fillRect(0, Math.round(y), W, 1);
+          ctx.fillRect(0, Math.round(y), W, Math.max(1, Math.round(ui)));
         }
       }
 
@@ -122,8 +225,8 @@
             if (!k || k.black !== pass) continue;
             const yb = yOf(n.start), yt = yOf(n.start + n.dur);
             if (yb < 0) continue;
-            const h = Math.max(6, yb - yt - 2);
-            const inset = Math.min(2, k.w * 0.1);
+            const h = Math.max(6 * ui, yb - yt - 2 * ui);
+            const inset = Math.min(2 * ui, k.w * 0.1);
             const x = k.x + inset, w = k.w - inset * 2;
             const active = S.isActive(n);
             const isTarget = step && step.notes.includes(n) && !n.hit;
@@ -132,41 +235,43 @@
             else if (n.state === 'missed') fill = 'rgba(255,92,92,0.55)';
             else fill = COLORS[n.hand];
             ctx.globalAlpha = active && n.hit ? 0.45 : 1;
-            roundRect(x, yb - h, w, h, Math.min(5, w / 3));
+            roundRect(x, yb - h, w, h, Math.min(5 * ui, w / 3));
             ctx.fillStyle = fill;
             ctx.fill();
             if (active) {
-              ctx.lineWidth = isTarget ? 2 + pulse * 1.5 : 1;
+              ctx.lineWidth = (isTarget ? 2 + pulse * 1.5 : 1) * ui;
               ctx.strokeStyle = isTarget ? '#ffffff' : COLORS[n.hand + 'dark'];
               ctx.stroke();
             }
             ctx.globalAlpha = 1;
-            if (S.opts.names && active && w >= 12 && h >= 15) {
+            if (S.opts.names && active && w >= 12 && h >= 15 * ui) {
               ctx.fillStyle = 'rgba(8,12,24,0.85)';
-              ctx.font = `600 ${Math.min(13, w * 0.6)}px ${FONT}`;
+              ctx.font = `600 ${Math.min(13 * ui * txt, w * 0.6)}px ${FONT}`;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'bottom';
-              ctx.fillText(shortName(n), x + w / 2, yb - 3);
+              ctx.fillText(shortName(n), x + w / 2, yb - 3 * ui);
             }
           }
         }
         // Chord names next to the falling chords, so you see them coming
         if (S.opts.chords && S.chords) {
-          ctx.font = `600 12px ${FONT}`;
+          ctx.font = `600 ${12 * ui * txt}px ${FONT}`;
           ctx.textBaseline = 'bottom';
+          const cs = ui * txt;
           for (const c of S.chords) {
             if (c.time > tMax || c.time < t - 0.05) continue;
             const span = spanOf(c.midis, keys);
             if (!span) continue;
             const y = yOf(c.time);
             const tw = ctx.measureText(c.chord.symbol).width;
-            const left = span[0] - tw - 10 > 4;
-            const tx = left ? span[0] - 6 : span[1] + 6;
+            const roomLeft = span[0] - tw - 10 * cs > 4, roomRight = span[1] + tw + 10 * cs < W - 4;
+            const left = c.side === 'right' ? !roomRight : roomLeft;
+            const tx = left ? span[0] - 6 * cs : span[1] + 6 * cs;
             ctx.textAlign = left ? 'right' : 'left';
             ctx.fillStyle = 'rgba(18,20,27,0.8)';
-            ctx.fillRect(left ? tx - tw - 4 : tx - 4, y - 18, tw + 8, 17);
+            ctx.fillRect(left ? tx - tw - 4 * cs : tx - 4 * cs, y - 18 * cs, tw + 8 * cs, 17 * cs);
             ctx.fillStyle = '#e8eaf0';
-            ctx.fillText(c.chord.symbol, tx, y - 3);
+            ctx.fillText(c.chord.symbol, tx, y - 3 * cs);
           }
         }
         // "Fin." falls in just after the last note, like the end of a printed score
@@ -177,19 +282,19 @@
           grad.addColorStop(0.5, 'rgba(232,234,240,0.55)');
           grad.addColorStop(1, 'rgba(232,234,240,0)');
           ctx.fillStyle = grad;
-          ctx.fillRect(W * 0.2, Math.round(yEnd), W * 0.6, 1);
-          ctx.font = `italic 600 ${Math.max(22, Math.min(40, W / 30))}px Georgia, "Times New Roman", serif`;
+          ctx.fillRect(W * 0.2, Math.round(yEnd), W * 0.6, Math.max(1, Math.round(ui)));
+          ctx.font = `italic 600 ${Math.max(22, Math.min(40 * ui, W / 30))}px Georgia, "Times New Roman", serif`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'bottom';
           ctx.fillStyle = '#e8eaf0';
-          ctx.fillText('Fin.', W / 2, yEnd - 8);
+          ctx.fillText('Fin.', W / 2, yEnd - 8 * ui);
         }
         ctx.restore();
       }
 
       // Hit line
       ctx.fillStyle = S.waiting ? `rgba(79,157,255,${0.55 + 0.45 * pulse})` : 'rgba(79,157,255,0.6)';
-      ctx.fillRect(0, kbTop - 3, W, 3);
+      ctx.fillRect(0, kbTop - 3 * ui, W, 3 * ui);
 
       // Keyboard state: which keys are sounding / targeted / pressed
       const sounding = new Map();
@@ -213,15 +318,15 @@
         return k.black ? '#1a1c22' : '#f4f4f1';
       };
 
-      const labelSize = (big) => Math.max(8, Math.min(big ? 15 : 11, geo.ww * (big ? 0.55 : 0.42)));
+      const labelSize = (big) => Math.max(8, Math.min((big ? 15 : 11) * ui * txt, geo.ww * (big ? 0.55 : 0.42)));
       for (const pass of [false, true]) {
         for (let m = geo.lo; m <= geo.hi; m++) {
           const k = keys[m];
           if (!k || k.black !== pass) continue;
           const h = k.black ? kbH * 0.62 : kbH;
           ctx.fillStyle = keyColor(m, k);
-          if (k.black) { roundRect(k.x, kbTop, k.w, h, 3); ctx.fill(); }
-          else ctx.fillRect(k.x + 0.5, kbTop, k.w - 1, h);
+          if (k.black) { roundRect(k.x, kbTop, k.w, h, 3 * ui); ctx.fill(); }
+          else ctx.fillRect(k.x + 0.5 * ui, kbTop, k.w - ui, h);
           if (targets.has(m)) {
             ctx.lineWidth = 2 + pulse * 2;
             ctx.strokeStyle = COLORS[targets.get(m) + 'dark'];
@@ -229,9 +334,9 @@
           }
           // Middle C: a dark red dot, just above its "C4" label
           if (m === 60) {
-            const r = Math.max(2.5, Math.min(4.5, k.w * 0.2));
+            const r = Math.max(2.5, Math.min(4.5 * ui, k.w * 0.2));
             ctx.beginPath();
-            ctx.arc(k.x + k.w / 2, kbTop + h - 4 - labelSize(targets.has(m)) - r - 3, r, 0, Math.PI * 2);
+            ctx.arc(k.x + k.w / 2, kbTop + h - 4 * ui - labelSize(targets.has(m)) - r - 3 * ui, r, 0, Math.PI * 2);
             ctx.fillStyle = COLORS.middleC;
             ctx.fill();
           }
@@ -244,42 +349,12 @@
             ctx.font = `${isT ? 700 : 500} ${labelSize(isT)}px ${FONT}`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'bottom';
-            ctx.fillText(label, k.x + k.w / 2, kbTop + h - 4);
+            ctx.fillText(label, k.x + k.w / 2, kbTop + h - 4 * ui);
           }
         }
       }
 
-      // Chord-name bar: names the chord you are about to play, right under its keys
-      ctx.fillStyle = '#0d0f14';
-      ctx.fillRect(0, barTop, W, BAR_H);
-      ctx.fillStyle = '#2f3442';
-      ctx.fillRect(0, barTop, W, 1);
-      const c = S.opts.chords && S.mode !== 'listen' ? S.upcomingChord : null;
-      if (c) {
-        const span = spanOf(c.midis, keys);
-        if (span) {
-          const [x0, x1] = span;
-          ctx.fillStyle = '#4f9dff';
-          ctx.fillRect(x0, barTop + 3, x1 - x0, 2); // bracket under the chord's keys
-          ctx.font = `700 15px ${FONT}`;
-          const sym = c.chord.symbol;
-          const symW = ctx.measureText(sym).width;
-          ctx.font = `400 12px ${FONT}`;
-          const full = c.chord.full;
-          const fullW = ctx.measureText(full).width;
-          const total = symW + 10 + fullW;
-          let cx = (x0 + x1) / 2 - total / 2;
-          cx = Math.max(6, Math.min(W - total - 6, cx));
-          ctx.textBaseline = 'middle';
-          ctx.textAlign = 'left';
-          ctx.font = `700 15px ${FONT}`;
-          ctx.fillStyle = '#ffffff';
-          ctx.fillText(sym, cx, barTop + BAR_H / 2 + 2);
-          ctx.font = `400 12px ${FONT}`;
-          ctx.fillStyle = '#9aa1b2';
-          ctx.fillText(full, cx + symW + 10, barTop + BAR_H / 2 + 2);
-        }
-      }
+      if (barH) drawLyrics(S, barTop, big);
     },
   };
 })();

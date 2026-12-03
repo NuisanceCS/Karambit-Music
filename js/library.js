@@ -30,11 +30,12 @@
   }
 
   // Works out what a file is from its first bytes and returns a song, or throws.
-  async function parseBuffer(buf) {
+  // opts.lyricEdits: lyrics edited in Keyfall, used in place of the file's
+  async function parseBuffer(buf, opts = {}) {
     const magic = String.fromCharCode(...new Uint8Array(buf.slice(0, 4)));
-    if (magic === 'MThd') return { kind: 'midi', song: P.parseMidi(buf) };
-    if (magic.startsWith('PK')) return { kind: 'xml', song: await P.parseMxl(buf) };
-    return { kind: 'xml', song: P.parseMusicXML(P.decodeText(new Uint8Array(buf))) };
+    if (magic === 'MThd') return { kind: 'midi', song: P.parseMidi(buf, opts) };
+    if (magic.startsWith('PK')) return { kind: 'xml', song: await P.parseMxl(buf, opts) };
+    return { kind: 'xml', song: P.parseMusicXML(P.decodeText(new Uint8Array(buf)), opts) };
   }
 
   P.Library = {
@@ -76,10 +77,36 @@
     async open(id) {
       const entry = await tx('readonly', (s) => s.get(id));
       if (!entry) throw new Error('That song is no longer in your library.');
-      const { song } = await parseBuffer(entry.data);
+      let song;
+      try {
+        ({ song } = await parseBuffer(entry.data, { lyricEdits: entry.lyricEdits || null }));
+      } catch (e) {
+        if (!entry.lyricEdits) throw e;
+        console.warn('Edited lyrics could not be applied; using the file as it is.', e);
+        ({ song } = await parseBuffer(entry.data));
+      }
       entry.lastPlayed = Date.now();
       await tx('readwrite', (s) => s.put(entry));
       return { entry, song };
+    },
+
+    // Save lyrics edited in Keyfall with the song (null puts the file's lyrics back)
+    async saveLyrics(id, items) {
+      const entry = await tx('readonly', (s) => s.get(id));
+      if (!entry) return;
+      if (items) entry.lyricEdits = items.map((it) => ({
+        mi: it.mi, q: it.q, g: it.g, part: it.part, staff: it.staff, verse: it.verse || 1,
+        text: it.text, joinNext: !!it.joinNext, color: it.color || null, brk: !!it.brk,
+      }));
+      else delete entry.lyricEdits;
+      await tx('readwrite', (s) => s.put(entry));
+    },
+
+    // The song parsed from its file alone, ignoring edits
+    async fileSong(id) {
+      const entry = await tx('readonly', (s) => s.get(id));
+      if (!entry) throw new Error('That song is no longer in your library.');
+      return (await parseBuffer(entry.data)).song;
     },
 
     async rename(id, title) {

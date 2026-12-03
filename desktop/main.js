@@ -63,7 +63,12 @@ app.whenReady().then(async () => {
   // Files the app saves (microphone recordings for troubleshooting) go straight to Downloads.
   session.defaultSession.on('will-download', (e, item) => {
     const path = require('path');
-    item.setSavePath(path.join(app.getPath('downloads'), item.getFilename()));
+    const fs = require('fs');
+    // Never overwrite: "Song.mp4" becomes "Song (2).mp4" if it's already there
+    const name = item.getFilename(), ext = path.extname(name), stem = name.slice(0, name.length - ext.length);
+    let target = path.join(app.getPath('downloads'), name);
+    for (let i = 2; fs.existsSync(target); i++) target = path.join(app.getPath('downloads'), `${stem} (${i})${ext}`);
+    item.setSavePath(target);
     item.once('done', (ev, state) => { if (state === 'completed') shell.showItemInFolder(item.getSavePath()); });
   });
 

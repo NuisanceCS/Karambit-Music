@@ -20,16 +20,9 @@
     stats: { hits: 0, wrong: 0, missed: 0 },
     markers: [],       // saved spots to jump back to (song seconds)
     chords: [],        // chord changes in the song, for the labels next to falling notes
-    opts: { names: true, chords: true, other: false, mySound: true, octave: false, fit: false, sheet: true, sens: 5, sound: 'grand' },
+    opts: { names: true, chords: true, other: false, mySound: true, octave: false, fit: false, sheet: true, sens: 5, sound: 'grand', lyrics: true },
     isActive: (n) => S.hands === 'both' || n.hand === S.hands,
     get currentStep() { return S.steps[S.stepIdx] || null; },
-    // the chord sounding when the next notes are due (shown in the bar under the keys)
-    get upcomingChord() {
-      const step = S.currentStep;
-      if (!step || (step.time - S.time) / S.tempo > 0.6) return null;
-      if (step.chord === undefined) step.chord = chordAt(step.time);
-      return step.chord;
-    },
   };
   P.state = S; // handy for debugging in the console
 
@@ -71,7 +64,7 @@
     if (!S.song || !S.opts.sheet) return;
     if (!S.song.xml) {
       $('sheet').innerHTML = '';
-      $('sheetMsg').textContent = 'MIDI files have no sheet music. Open a MusicXML file to see the score here.';
+      $('sheetMsg').textContent = "Sheet music couldn't be written for this MIDI file.";
       return;
     }
     $('sheetMsg').textContent = 'Drawing sheet music…';
@@ -96,24 +89,37 @@
   }
 
   // All notes sounding at time t (just started or still held), named as a chord if they form one.
-  function chordAt(t) {
-    const notes = S.song.notes.filter((n) => n.start <= t + 0.04 && n.start + n.dur > t + 0.05);
+  // hand: only that hand's notes ('L' or 'R'), or both when left out.
+  function chordAt(t, hand) {
+    const notes = S.song.notes.filter((n) => (!hand || n.hand === hand) && n.start <= t + 0.04 && n.start + n.dur > t + 0.05);
     const chord = P.chordName(notes);
-    return chord ? { chord, midis: [...new Set(notes.map((n) => n.midi))], time: t } : null;
+    return chord ? { chord, midis: [...new Set(notes.map((n) => n.midi))], hands: new Set(notes.map((n) => n.hand)), time: t } : null;
   }
 
   // Every point where the harmony changes, for the chord labels beside the falling notes.
+  // The harmony of both hands together goes on the left (beside the left hand); a chord the right hand
+  // plays by itself also gets its own label on the right of its keys.
   function buildChords() {
     S.chords = [];
-    let lastSym = null, lastT = -1;
-    for (const n of S.song.notes) {
-      if (n.start - lastT < 0.04) continue;
-      lastT = n.start;
-      const c = chordAt(n.start);
-      const sym = c ? c.chord.symbol : null;
-      if (c && sym !== lastSym) S.chords.push(c);
-      lastSym = sym;
-    }
+    const notes = S.song.notes;
+    const twoHands = notes.some((n) => n.hand === 'L') && notes.some((n) => n.hand === 'R');
+    const changes = (hand, keep, side) => {
+      let lastSym = null, lastT = -1;
+      for (const n of notes) {
+        if (hand && n.hand !== hand) continue;
+        if (n.start - lastT < 0.04) continue;
+        lastT = n.start;
+        const c = chordAt(n.start, hand);
+        const sym = c ? c.chord.symbol : null;
+        if (c && sym !== lastSym && keep(c)) S.chords.push({ ...c, side });
+        lastSym = sym;
+      }
+    };
+    if (!twoHands) { changes(null, () => true, 'left'); return; }
+    // (harmony made by the right hand alone is the right hand's chord: it's labelled on the right only)
+    changes(null, (c) => c.hands.has('L'), 'left');
+    changes('R', () => true, 'right');
+    S.chords.sort((a, b) => a.time - b.time);
   }
 
   function rebuildSteps() {
@@ -256,6 +262,7 @@
 
   // ------------------------------------------------------------ main loop
   let last = performance.now();
+  const sheetLine = document.querySelector('#sheetWrap .playhead');
   function frame(now) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
@@ -264,7 +271,7 @@
     P.Renderer.draw(S, now);
     if (S.opts.sheet && S.song) {
       const wrap = $('sheetWrap');
-      P.Sheet.update(Math.max(S.time, firstNoteTime()), wrap.clientWidth * 0.3);
+      P.Sheet.update(Math.max(S.time, firstNoteTime()), wrap.clientWidth * 0.3, sheetLine);
     }
     updateHud();
     checkBpm();
@@ -568,7 +575,7 @@
     add('Lowest / highest', P.noteName(lo) + ' to ' + P.noteName(hi));
     if (i.parts && i.parts.length) add('Instruments', i.parts.join(', '));
     add('Copyright', i.rights);
-    add('File type', song.xml ? 'Sheet music (MusicXML)' : 'MIDI');
+    add('File type', song.autoSheet ? 'MIDI (sheet music written from its notes)' : song.xml ? 'Sheet music (MusicXML)' : 'MIDI');
     const box = $('infoPanel');
     box.innerHTML = `<h3>About this song</h3><dl>${rows.join('')}</dl><button id="infoClose">Close</button>`;
     $('infoClose').onclick = () => (box.hidden = true);
@@ -884,6 +891,7 @@
     bind('optMySound', 'mySound');
     bind('optOctave', 'octave');
     bind('optChords', 'chords');
+    bind('optLyrics', 'lyrics');
     $('fitBtn').onclick = () => { S.opts.fit = !S.opts.fit; saveOpts(); computeRange(); $('fitBtn').blur(); };
     bind('optSheet', 'sheet', loadSheet);
     bind('optSens', 'sens');
@@ -895,6 +903,10 @@
     // Keyboard shortcuts (letters are taken by the computer-key piano)
     window.addEventListener('keydown', (e) => {
       if ((e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') || e.target.tagName === 'SELECT') return;
+      if (!$('videoDlg').hidden) { // the export dialog is open: no shortcuts, Esc closes it (unless it's working)
+        if (e.code === 'Escape' && $('vxWork').hidden) $('videoDlg').hidden = true;
+        return;
+      }
       if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
       else if (e.code === 'KeyR' || e.code === 'Home') { e.preventDefault(); restart(); updateButtons(); }
       else if (e.code === 'ArrowLeft' && S.song) { e.preventDefault(); seekTo(S.time - 2 * S.tempo); }
@@ -985,5 +997,7 @@
     P.Input.pollMic(micTargets(), performance.now() / 1000, S.range);
   }, 25);
   showLibrary(true);
-  P.app = { loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay };
+  P.app = { loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, state: S };
+  if (P.LyricsEditor) P.LyricsEditor.wire();
+  else window.addEventListener('DOMContentLoaded', () => P.LyricsEditor && P.LyricsEditor.wire());
 })();

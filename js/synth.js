@@ -266,7 +266,58 @@
     return voice;
   }
 
+  // Render notes to an AudioBuffer without playing them (for video export).
+  // events: [{ midi, vel, at, dur }] in seconds; the sound fades out over the last `fadeOut` seconds.
+  async function renderOffline(events, seconds, key, fadeOut, onProgress) {
+    ensure();
+    if (key === 'grand' && sampled.state !== 'ready' && !(await loadSamples())) key = 'piano';
+    const rate = ctx.sampleRate;
+    const off = new OfflineAudioContext(2, Math.ceil(seconds * rate), rate);
+    const comp = off.createDynamicsCompressor();
+    comp.threshold.value = -18;
+    comp.ratio.value = 4;
+    const out = off.createGain();
+    out.gain.value = 0.8;
+    if (fadeOut) {
+      out.gain.setValueAtTime(0.8, Math.max(0, seconds - fadeOut));
+      out.gain.linearRampToValueAtTime(0, seconds);
+    }
+    out.connect(comp);
+    comp.connect(off.destination);
+    const evs = [...events].sort((a, b) => a.at - b.at);
+    const voice = VOICES[key] || VOICES.piano;
+    let next = 0;
+    // Build the notes a few seconds at a time, so a long song never has thousands of sounds waiting at once
+    const schedule = (until) => {
+      const live = [ctx, noiseBuf];
+      ctx = off; noiseBuf = null;
+      try {
+        for (; next < evs.length && evs[next].at < until; next++) {
+          const e = evs[next];
+          const t = Math.max(0, e.at);
+          const env = off.createGain();
+          env.connect(out);
+          const made = voice.make(e.midi, e.vel, t, env);
+          const rel = t + Math.max(0.08, e.dur);
+          env.gain.setValueAtTime(1, rel);
+          env.gain.setTargetAtTime(0, rel, made.sustain ? 0.03 : 0.08);
+          const end = Math.min(t + Math.min(made.length, 30), rel + 0.6);
+          for (const src of made.sources) { try { src.stop(end); } catch (err) {} }
+        }
+      } finally { [ctx, noiseBuf] = live; }
+    };
+    const STEP = 4;
+    schedule(STEP * 2);
+    for (let w = STEP; w < seconds; w += STEP) {
+      off.suspend(w).then(() => { schedule(w + STEP * 2); onProgress && onProgress(w / seconds); off.resume(); });
+    }
+    const buf = await off.startRendering();
+    onProgress && onProgress(1);
+    return buf;
+  }
+
   P.Synth = {
+    renderOffline,
     ensure,
     get ctx() { return ctx; },
     get output() { ensure(); return master; }, // used by the self-test to feed the synth into the "microphone"

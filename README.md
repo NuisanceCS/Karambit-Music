@@ -7,6 +7,10 @@ A piano practice app for Windows and Mac (also runs in a browser). Open sheet mu
 - Open the **Library** and pick a practice song, or import a **MusicXML** (`.mxl`, `.musicxml`) or **MIDI** (`.mid`) file. You can also drag files onto the window. Imported songs stay in the library.
 - Click **Mic off** (top right) to turn listening on, and put the laptop near the piano. If the wrong octave lights up, use **Settings → Calibrate microphone**.
 - The top bar shows the song's current tempo, key and time signature, the progress bar has a timer, and **Marker** (M) / **Back** (B) let you return to a tricky spot.
+- Songs with lyrics (most MusicXML from MuseScore, some MIDI files) show them karaoke-style in a bar under the keyboard.
+- The **Edit lyrics** button (bottom left) lets you add, change or remove the words of an imported song by clicking notes in the sheet music (or rests, for words sung over silence: the rests are split to fit them), and give words their own colours. Edits are saved with the song and show in the sheet, the lyrics bar and exported videos.
+- MIDI files have no score of their own, so Keyfall writes one from the notes (rests, ties, triplets, key changes, rolled chords and tremolos). MIDI exported from notation software comes out cleanest.
+- The camera button exports the song as an MP4 video (720p to 4K, 24 to 60 fps) with a 2-second title intro, the sheet music, the falling notes and the lyrics. It's saved to your Downloads folder.
 - **Settings → Sound** picks the piano sound: a recorded grand piano (the default), a modelled piano, soft felt piano, electric piano, music box, organ, or the original simple sound.
 - Only have a PDF or photo of the music? Convert it to MusicXML with [Audiveris](https://github.com/Audiveris/audiveris/releases) (free), then open the `.mxl`.
 
@@ -29,11 +33,14 @@ The Mac app isn't signed with a paid Apple developer certificate, so the first t
 ## Files
 
 - `js/parsers.js` reads MIDI, MusicXML and `.mxl`, including repeats, endings and ties
+- `js/midi2xml.js` writes sheet music (MusicXML) for MIDI files from their notes
+- `js/lyrics-editor.js` is the lyrics editor
 - `js/input.js` handles the microphone note detection, Web MIDI and computer keys
 - `js/app.js` runs the timing, wait mode, scoring, loops and controls
 - `js/renderer.js` draws the falling notes and keyboard
 - `js/sheet.js` draws the sheet-music strip using [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/) (BSD-3, in `lib/`)
 - `js/synth.js` makes the instrument sounds
+- `js/video.js` and `js/mp4.js` make the MP4 video export (WebCodecs H.264 + AAC)
 - `js/demo.js` holds the built-in public-domain practice songs
 - `samples/salamander/` holds the recorded grand piano
 

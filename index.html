@@ -85,6 +85,9 @@
     <span id="micLbl">Mic off</span>
     <span id="micMeter" class="meter" title="Microphone level"><span></span></span>
   </button>
+  <button id="videoBtn" class="tb-btn icon" title="Export this song as a video">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>
+  </button>
   <button id="settingsBtn" class="tb-btn icon" title="Settings">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>
   </button>
@@ -111,7 +114,22 @@
     <div id="status" class="status-line"></div>
   </div>
   <div id="score" class="score"></div>
+  <button id="lyrEditBtn" class="lyr-edit-btn" hidden title="Add, change or colour the words of this song">✎ Edit lyrics</button>
+  <div id="lyrDock" class="lyr-dock" hidden>
+    <span class="lyr-dock-title">✎ Lyrics editor</span>
+    <span class="lyr-dock-hint">Click any note in the sheet music to give it a word, or a rest for a word sung over silence. Scroll the sheet with the mouse wheel or by dragging.</span>
+    <button id="lyrUndo" title="Undo (Ctrl+Z)">↶ Undo</button>
+    <button id="lyrReset" title="Put back the lyrics from the song's file">Reset</button>
+    <button id="lyrDone" class="primary">Done</button>
+  </div>
 </main>
+<div id="lyrPop" class="lyr-pop" hidden>
+  <input id="lyrInput" type="text" spellcheck="false" autocomplete="off" placeholder="Type the word for this note">
+  <div class="lyr-colours-row"><span>Colour</span><div id="lyrColours" class="lyr-colours"></div></div>
+  <div class="lyr-keys"><kbd>Space</kbd> next note &nbsp; <kbd>-</kbd> next syllable &nbsp; <kbd>Enter</kbd> done &nbsp; empty = no word</div>
+</div>
+<div id="lyrHover" class="lyr-mark hover" hidden></div>
+<div id="lyrSel" class="lyr-mark sel" hidden></div>
 
 <div id="settings" class="panel" hidden>
   <h3>Settings</h3>
@@ -124,6 +142,7 @@
   <label><input type="checkbox" id="optMySound" checked> Make a sound when I use computer keys</label>
   <label><input type="checkbox" id="optOctave"> Accept any octave (easier)</label>
   <label><input type="checkbox" id="optChords" checked> Show chord names</label>
+  <label><input type="checkbox" id="optLyrics" checked> Show lyrics (when the song has them)</label>
   <label><input type="checkbox" id="optSheet" checked> Show sheet music</label>
   <label class="slider">Microphone sensitivity
     <input type="range" id="optSens" min="1" max="10" step="1" value="5">
@@ -175,11 +194,51 @@
   </div>
 </div>
 
+<div id="videoDlg" class="modal" hidden>
+  <div class="modal-box video-box">
+    <h3>Export video</h3>
+    <div id="vxForm">
+      <div class="vx-grid">
+        <div id="vxTitleRows" class="vx-rows">
+          <span>Intro title</span><input id="vxTitle" type="text" maxlength="80">
+          <span>Intro subtitle</span><input id="vxSubtitle" type="text" maxlength="80" placeholder="Composer, artist…">
+        </div>
+        <span>Resolution</span>
+        <div id="vxRes" class="seg"><button data-v="720">720p</button><button data-v="1080">1080p</button><button data-v="1440">1440p</button><button data-v="2160">4K</button></div>
+        <span>Frame rate</span>
+        <div id="vxFps" class="seg"><button data-v="24">24 fps</button><button data-v="30">30 fps</button><button data-v="60">60 fps</button></div>
+        <span>Sound</span><select id="vxSound"></select>
+      </div>
+      <div class="vx-checks">
+        <label><input type="checkbox" id="vxIntro"> 2-second title intro</label>
+        <label><input type="checkbox" id="vxSheet"> Sheet music</label>
+        <label><input type="checkbox" id="vxNames"> Note names</label>
+        <label><input type="checkbox" id="vxChords"> Chord names</label>
+        <label><input type="checkbox" id="vxLyrics"> Lyrics</label>
+        <label><input type="checkbox" id="vxLogo"> Keyfall logo on the intro</label>
+      </div>
+      <p id="vxSheetNote" class="hint" hidden>This song has no sheet music (MIDI files don't include a score), so the video shows the falling notes only.</p>
+      <div class="vx-est">
+        <div><small>Estimated file size</small><b id="vxSize"></b></div>
+        <small id="vxLen"></small>
+      </div>
+      <div class="row"><button id="vxCancel">Cancel</button><button id="vxGo" class="primary">Export video</button></div>
+    </div>
+    <div id="vxWork" hidden>
+      <p id="vxMsg" class="hint">Getting ready…</p>
+      <div class="vx-progress"><span id="vxBar"></span></div>
+      <p class="hint">You can keep this window open while it works. The video is saved to your Downloads folder.</p>
+      <div class="row"><button id="vxStop">Stop</button></div>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast" hidden></div>
 <div id="drop" class="drop" hidden>Drop your sheet music file</div>
 
 <script src="lib/opensheetmusicdisplay.min.js"></script>
 <script src="js/parsers.js"></script>
+<script src="js/midi2xml.js"></script>
 <script src="js/chords.js"></script>
 <script src="js/demo.js"></script>
 <script src="js/library.js"></script>
@@ -188,5 +247,8 @@
 <script src="js/sheet.js"></script>
 <script src="js/renderer.js"></script>
 <script src="js/app.js"></script>
+<script src="js/lyrics-editor.js"></script>
+<script src="js/mp4.js"></script>
+<script src="js/video.js"></script>
 </body>
 </html>

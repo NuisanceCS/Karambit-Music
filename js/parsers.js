@@ -11,7 +11,7 @@
 
   // ---------------------------------------------------------------- MIDI
 
-  P.parseMidi = function (buffer) {
+  P.parseMidi = function (buffer, opts = {}) {
     const u8 = new Uint8Array(buffer);
     const dv = new DataView(buffer);
     let pos = 0;
@@ -39,6 +39,8 @@
     const tpq = division;
 
     const tempos = [];
+    const lyricEvents = [];
+    const textEvents = [];
     const timeSigs = [];
     const keySigs = [];
     let copyright = '';
@@ -62,6 +64,8 @@
           if (type === 0x51 && l === 3) tempos.push({ tick, uspq: (u8[pos] << 16) | (u8[pos + 1] << 8) | u8[pos + 2] });
           else if (type === 0x58 && l >= 2) timeSigs.push({ tick, num: u8[pos], den: Math.pow(2, u8[pos + 1]) });
           else if (type === 0x59 && l >= 2) keySigs.push({ tick, fifths: (u8[pos] << 24) >> 24, minor: u8[pos + 1] === 1 });
+          else if (type === 0x05 && l) lyricEvents.push({ tick, bytes: u8.slice(pos, pos + l), track: t });
+          else if (type === 0x01 && l) textEvents.push({ tick, bytes: u8.slice(pos, pos + l), track: t });
           else if (type === 0x02 && !copyright) copyright = new TextDecoder('latin1').decode(u8.subarray(pos, pos + l)).trim();
           else if ((type === 0x03 || type === 0x04) && !track.name) {
             track.name = new TextDecoder('latin1').decode(u8.subarray(pos, pos + l)).replace(/[\x00-\x1f]/g, '').trim();
@@ -120,6 +124,7 @@
     }
 
     const notes = [];
+    const raw = []; // the same notes in ticks, for writing sheet music
     const avg = (g) => g.notes.reduce((s, n) => s + n.midi, 0) / g.notes.length;
     groups.forEach((g, i) => {
       const nm = g.name.toLowerCase();
@@ -139,6 +144,7 @@
           hand: hand || (n.midi >= 60 ? 'R' : 'L'),
           vel: n.vel,
         });
+        raw.push({ midi: n.midi, on: n.onTick, off: n.offTick, hand: hand || (n.midi >= 60 ? 'R' : 'L') });
       }
     });
     if (!notes.length) throw new Error('No notes found in this MIDI file.');
@@ -169,8 +175,77 @@
     };
     // tempo over time (song seconds), for showing the BPM at the current spot
     const tempoMap = segs.map((sg) => ({ t: sg.sec, bpm: 60e6 / sg.uspq }));
-    return { title: (tracks[0] && tracks[0].name) || '', notes, bars, info, tempoMap };
+    // MIDI has no score of its own, so write one from the notes (see midi2xml.js). The lyrics go into
+    // it too: the file's, or the ones edited in Keyfall (opts.lyricEdits).
+    const syllables = midiLyrics(lyricEvents, textEvents, toSec);
+    const convert = (items) => P.midiToScore({ tpq, notes: raw, timeSigs, keySigs, toSec, lyrics: syllables, lyricItems: items });
+    let sheet = null;
+    try {
+      if (P.midiToScore) sheet = convert(opts.lyricEdits || null);
+    } catch (e) {
+      console.warn('Could not write sheet music for this MIDI file:', e);
+    }
+    const song = { title: (tracks[0] && tracks[0].name) || '', notes, bars, info, tempoMap };
+    if (!sheet) return Object.assign(song, lyricsOut(syllables));
+    Object.assign(song, { xml: sheet.xml, measures: sheet.measures, autoSheet: true });
+    song.staffMap = sheet.staffCount === 2 ? [{ part: 0, staff: 1 }, { part: 0, staff: 2 }] : [{ part: 0, staff: 1 }];
+    song.applyLyrics = (items) => {
+      const sh = convert(items);
+      song.xml = sh.xml;
+      song.lyricItems = sh.lyricItems;
+      setBarLyrics(song, sh.lyricItems);
+    };
+    song.lyricItems = sheet.lyricItems;
+    setBarLyrics(song, sheet.lyricItems);
+    return song;
   };
+
+  // The lyrics bar's lines, from lyric items that already have their times (t, end)
+  function setBarLyrics(song, syls) {
+    const out = lyricsOut(syls.map((it) => ({ t: it.t, end: it.end, text: it.text, joinNext: it.joinNext, color: it.color || null, brk: it.brk })));
+    song.lyrics = out.lyrics || [];
+    song.lyricLines = out.lyricLines || [];
+  }
+
+  // MIDI lyrics: "lyric" events, or karaoke-style text events. A trailing "-" joins a syllable to the next;
+  // "/" or "\\" at the start (or a line break) begins a new line.
+  function midiLyrics(lyricEvents, textEvents, toSec) {
+    // Lyrics are often copied into more than one track: use the track with the most of them.
+    const bestTrack = (list) => {
+      const byTrack = {};
+      for (const e of list) (byTrack[e.track] = byTrack[e.track] || []).push(e);
+      return Object.values(byTrack).sort((a, b) => b.length - a.length)[0] || [];
+    };
+    let evs = bestTrack(lyricEvents);
+    if (evs.length < 4) {
+      const best = bestTrack(textEvents);
+      evs = best.length >= 8 ? best : evs;
+    }
+    // ...and drop exact repeats at the same moment (some files write each syllable twice)
+    const seen = new Set();
+    evs = evs.filter((e) => { const k = e.tick + ':' + e.bytes.join(','); if (seen.has(k)) return false; seen.add(k); return true; });
+    const dec = (b) => { try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return new TextDecoder('latin1').decode(b); } };
+    const out = [];
+    let brk = false;
+    evs.sort((a, b) => a.tick - b.tick);
+    for (const e of evs) {
+      let s = dec(e.bytes).replace(/\x00/g, '');
+      if (/^[@%]/.test(s)) continue; // karaoke file headers
+      if (/^[\/\\]/.test(s)) { brk = true; s = s.slice(1); }
+      const endsLine = /[\r\n]\s*$/.test(s);
+      if (!s.trim()) { if (endsLine) brk = true; continue; }
+      const startsWord = /^\s/.test(s);
+      const t = s.replace(/[\r\n]+/g, ' ').trim();
+      const joinNext = /[-]$/.test(t) && !/\s$/.test(s);
+      if (out.length && startsWord && out[out.length - 1].joinNext) out[out.length - 1].joinNext = false;
+      out.push({ t: toSec(e.tick), tick: e.tick, text: joinNext ? t.slice(0, -1) : t, joinNext: joinNext || (!/\s$/.test(s) && !endsLine), brk });
+      brk = endsLine;
+    }
+    // a syllable only joins the next one if the next doesn't start a new word
+    for (let i = 0; i < out.length - 1; i++) if (out[i + 1].brk) out[i].joinNext = false;
+    if (out.length) out[out.length - 1].joinNext = false;
+    return out;
+  }
 
   // Key signature -> name. fifths: sharps (+) or flats (-). mode: 'major', 'minor' or '' (unknown).
   const MAJOR = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'];
@@ -246,7 +321,77 @@
     return info;
   }
 
-  P.parseMusicXML = function (text) {
+  // Syllables -> lines of lyrics for the lyrics bar. Breaks at forced breaks, sentence ends, long pauses,
+  // or when a line gets long; never inside a word.
+  function lyricsOut(syls) {
+    syls = syls.filter((s) => s.text).sort((a, b) => a.t - b.t);
+    if (!syls.length) return {};
+    for (let i = 0; i < syls.length; i++) {
+      const nx = syls[i + 1];
+      if (!(syls[i].end > syls[i].t)) syls[i].end = nx ? Math.min(nx.t, syls[i].t + 2) : syls[i].t + 1;
+    }
+    // words = syllables joined together
+    const words = [];
+    for (let i = 0; i < syls.length; ) {
+      let j = i;
+      while (j < syls.length - 1 && syls[j].joinNext && !syls[j + 1].brk) j++;
+      const w = syls.slice(i, j + 1);
+      words.push({ syls: w, len: w.reduce((n, x) => n + x.text.length, 0) + 1 });
+      i = j + 1;
+    }
+    const MAX = 46;
+    const lines = [];
+    let line = []; // words
+    const lenOf = (ws) => ws.reduce((n, w) => n + w.len, 0);
+    const endsWith = (w, re) => re.test(w.syls[w.syls.length - 1].text);
+    // a pause well beyond the song's usual gap between words marks the end of a phrase
+    const gaps = words.slice(1).map((w, i) => w.syls[0].t - words[i].syls[0].t).filter((g) => g > 0).sort((x, y) => x - y);
+    const median = gaps[Math.floor(gaps.length / 2)] || 0.5;
+    const pause = Math.max(0.9, 2.5 * median);
+    // lyric files start each line with a capital letter ("I", "I'm"... don't count)
+    const capital = (w) => /^["'(¿¡]?[A-ZÀ-ÖØ-Þ]/.test(w.syls[0].text) && !/^["'(]?I(['’](m|d|ll|ve|s))?\b/.test(w.syls[0].text);
+    // does a line start at word k? (forced break, sentence end, long pause, or a capital letter)
+    const startsLine = (k) => {
+      const w = words[k], prev = words[k - 1];
+      if (!prev) return true;
+      const gap = w.syls[0].t - prev.syls[0].t;
+      return !!(w.syls[0].brk || endsWith(prev, /[.!?;:]["')\]]*$/) || w.syls[0].t - prev.syls[prev.syls.length - 1].end > 1.6 ||
+        gap > pause || capital(w));
+    };
+    words.forEach((w, k) => {
+      const prev = line[line.length - 1];
+      if (prev && startsLine(k)) {
+        lines.push(line); line = [];
+      } else if (prev && lenOf(line) + w.len > MAX && !(lenOf(line) + w.len <= MAX + 8 && (k === words.length - 1 || startsLine(k + 1)))) {
+        // (a line may run a little long if this word finishes the phrase, rather than leave it on its own)
+        // too long: break after the last comma if there's one far enough in, otherwise here
+        let cut = -1;
+        for (let k = line.length - 1; k > 0; k--) if (endsWith(line[k - 1], /,["')\]]*$/) && lenOf(line.slice(0, k)) >= MAX * 0.3) { cut = k; break; }
+        if (cut > 0) { lines.push(line.slice(0, cut)); line = line.slice(cut); } else { lines.push(line); line = []; }
+      }
+      line.push(w);
+    });
+    if (line.length) lines.push(line);
+    // tidy up: a very short line (a held note split a phrase) joins the line before it when it fits
+    for (let i = lines.length - 1; i > 0; i--) {
+      const short = lenOf(lines[i]) < 14 && !lines[i][0].syls[0].brk;
+      const prevShort = lenOf(lines[i - 1]) < 14;
+      if ((short || prevShort) && !capital(lines[i][0]) && lenOf(lines[i - 1]) + lenOf(lines[i]) <= MAX + 4 && !endsWith(lines[i - 1][lines[i - 1].length - 1], /[.!?]["')]*$/)) {
+        lines[i - 1] = lines[i - 1].concat(lines[i]);
+        lines.splice(i, 1);
+      }
+    }
+    for (let i = 0; i < lines.length; i++) lines[i] = lines[i].flatMap((w) => w.syls);
+    const flat = [], lyricLines = [];
+    lines.forEach((ln, li) => {
+      lyricLines.push({ from: flat.length, to: flat.length + ln.length - 1 });
+      ln.forEach((s, k) => flat.push({ t: s.t, end: s.end, text: s.text, joinNext: k < ln.length - 1 && !!s.joinNext, line: li, color: s.color || null }));
+    });
+    return { lyrics: flat, lyricLines };
+  }
+  P.lyricsOut = lyricsOut;
+
+  P.parseMusicXML = function (text, opts = {}) {
     const doc = new DOMParser().parseFromString(text, 'application/xml');
     if (doc.getElementsByTagName('parsererror').length) throw new Error('Could not read this MusicXML file.');
     const root = doc.documentElement;
@@ -268,6 +413,9 @@
       const measures = kids(partEl, 'measure').map((m) => {
         const notes = [];
         const tempos = [];
+        const lyrics = [];
+        const heads = []; // the first note of each chord, for adding lyrics to: {q, durQ, staff, el}
+        const rests = []; // rests, for words sung over silence: {q, durQ, staff, el, div, hidden, tuplet}
         let cursor = 0, maxCursor = 0, lastStart = 0;
         const barlines = { fwd: false, bwd: false, times: 2, endingStart: null, endingStop: false };
         for (const el of m.children) {
@@ -319,7 +467,22 @@
               const start = isChord ? lastStart : cursor;
               if (!isChord) { lastStart = cursor; cursor += dur; }
               const pitch = kid(el, 'pitch');
+              const readLyrics = (staffNo) => kids(el, 'lyric').forEach((ly, li) => {
+                const text = kids(ly, 'text').map((t) => t.textContent).join(kid(ly, 'elision') ? ' ' : '').trim();
+                if (!text) return;
+                const num = parseInt(ly.getAttribute('number'), 10);
+                lyrics.push({ q: start / divisions, durQ: dur / divisions, verse: num > 0 ? num : li + 1, text, staff: staffNo, syllabic: (kid(ly, 'syllabic') || {}).textContent || 'single' });
+              });
+              if (kid(el, 'rest') && !isChord && dur > 0) {
+                const staffNo = kidNum(el, 'staff', 1);
+                rests.push({ q: start / divisions, durQ: dur / divisions, staff: staffNo, el, div: divisions,
+                  hidden: el.getAttribute('print-object') === 'no', tuplet: !!kid(el, 'time-modification') });
+                readLyrics(staffNo);
+              }
               if (pitch && !kid(el, 'rest')) {
+                const staffNo = kidNum(el, 'staff', 1);
+                if (!isChord) heads.push({ q: start / divisions, durQ: dur / divisions, staff: staffNo, el });
+                readLyrics(staffNo);
                 const step = (kid(pitch, 'step') || {}).textContent;
                 const alter = kidNum(pitch, 'alter', 0);
                 const octave = kidNum(pitch, 'octave', 4);
@@ -339,7 +502,7 @@
           }
           maxCursor = Math.max(maxCursor, cursor);
         }
-        return { notes, tempos, lenQ: maxCursor / divisions, barlines };
+        return { notes, tempos, lyrics, heads, rests, lenQ: maxCursor / divisions, barlines };
       });
       return { measures, staves };
     });
@@ -376,9 +539,13 @@
     const openTies = new Map();
     const totalParts = parts.length;
     const placed = [];
+    const lyricsQ = [];
+    const timesPlayed = new Map();
     for (const mi of order) {
+      const pass = (timesPlayed.get(mi) || 0) + 1;
+      timesPlayed.set(mi, pass);
       barsQ.push(qPos);
-      const placedMeasure = { mi, q: qPos, len: 0 };
+      const placedMeasure = { mi, q: qPos, len: 0, pass };
       placed.push(placedMeasure);
       let len = 0;
       parts.forEach((part, pi) => {
@@ -386,6 +553,7 @@
         if (!m) return;
         len = Math.max(len, m.lenQ);
         for (const t of m.tempos) temposQ.push({ q: qPos + t.q, bpm: t.bpm });
+        for (const ly of m.lyrics) lyricsQ.push({ ...ly, mq: ly.q, q: qPos + ly.q, mi, part: pi, pass });
         for (const nt of m.notes) {
           const absQ = qPos + nt.q;
           const key = pi + ':' + nt.midi;
@@ -444,8 +612,176 @@
     // "measures" ties song time to the written score, so the sheet view can follow along (repeats included).
     const measures = placed.map((p) => ({ index: p.mi, start: toSec(p.q), end: toSec(p.q + p.len), lenQ: p.len }));
     const tempoMap = temposQ.length ? segs.map((sg) => ({ t: sg.sec, bpm: sg.bpm })) : [];
-    return { title: title.trim(), notes, bars: barsQ.map(toSec), measures, xml: text, info: xmlInfo(doc, partEls, temposQ, notes), tempoMap };
+    const song = { title: title.trim(), notes, bars: barsQ.map(toSec), measures, xml: text, info: xmlInfo(doc, partEls, temposQ, notes), tempoMap };
+
+    // Lyrics as items tied to the score (bar mi, beat q, staff g, verse), so they can be edited.
+    let base = 0;
+    parts.forEach((p) => { p.base = base; base += p.staves; });
+    song.staffMap = parts.flatMap((p, pi) => Array.from({ length: p.staves }, (_, k) => ({ part: pi, staff: k + 1 })));
+    const headAt = (it) => {
+      const m = parts[it.part] && parts[it.part].measures[it.mi];
+      if (!m) return null;
+      return m.heads.find((h) => Math.abs(h.q - it.q) < 1e-3 && h.staff === it.staff) || m.heads.find((h) => Math.abs(h.q - it.q) < 1e-3) || null;
+    };
+    // the rest a word sung over silence falls in (on its own staff, a visible rest if there is one)
+    const restAt = (it) => {
+      const m = parts[it.part] && parts[it.part].measures[it.mi];
+      if (!m) return null;
+      const inside = m.rests.filter((r) => r.staff === it.staff && r.q <= it.q + 1e-3 && it.q < r.q + r.durQ - 1e-3);
+      return inside.find((r) => !r.hidden) || inside[0] || null;
+    };
+    const apply = (items, rewriteXml) => {
+      for (const it of items) {
+        const map = song.staffMap[it.g] || song.staffMap[0];
+        if (it.part == null) it.part = map.part;
+        if (it.staff == null) it.staff = map.staff;
+        const h = headAt(it);
+        if (h) { if (!it.durQ) it.durQ = h.durQ; }
+        else { const r = restAt(it); if (r) it.durQ = r.q + r.durQ - it.q; } // a word over silence lasts to the rest's end
+      }
+      song.lyricItems = items;
+      setBarLyrics(song, xmlLyricTimes(items, placed, toSec));
+      if (rewriteXml) song.xml = writeXmlLyrics(doc, items, headAt, restAt);
+    };
+    song.applyLyrics = (items) => apply(items, true);
+    apply(opts.lyricEdits || xmlFileLyrics(lyricsQ, parts), !!opts.lyricEdits);
+    return song;
   };
+
+  // The file's lyrics as items: the part with the most words, every verse
+  function xmlFileLyrics(lyricsQ, parts) {
+    if (!lyricsQ.length) return [];
+    const count = {};
+    for (const ly of lyricsQ) count[ly.part] = (count[ly.part] || 0) + 1;
+    const part = +Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+    const seen = new Set(), out = [];
+    for (const ly of lyricsQ) {
+      if (ly.part !== part) continue;
+      const key = ly.mi + ':' + ly.mq.toFixed(4) + ':' + ly.staff + ':' + ly.verse;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        mi: ly.mi, q: Math.round(ly.mq * 1e4) / 1e4, g: parts[part].base + ly.staff - 1, part, staff: ly.staff, verse: ly.verse,
+        text: ly.text, joinNext: ly.syllabic === 'begin' || ly.syllabic === 'middle', color: null, durQ: ly.durQ,
+      });
+    }
+    return out;
+  }
+
+  // Lyric items -> sung syllables in time. Where a note has several verses, verse N is sung the Nth time through.
+  function xmlLyricTimes(items, placed, toSec) {
+    const byMi = new Map();
+    for (const it of items) {
+      if (!byMi.has(it.mi)) byMi.set(it.mi, []);
+      byMi.get(it.mi).push(it);
+    }
+    const out = [];
+    for (const p of placed) {
+      const list = byMi.get(p.mi);
+      if (!list) continue;
+      const spots = new Map();
+      for (const it of list) {
+        const k = it.q.toFixed(4) + ':' + it.g;
+        if (!spots.has(k)) spots.set(k, []);
+        spots.get(k).push(it);
+      }
+      for (const group of spots.values()) {
+        const low = group.reduce((a, b) => ((a.verse || 1) <= (b.verse || 1) ? a : b));
+        const it = group.find((g) => (g.verse || 1) === p.pass) || low;
+        out.push({ t: toSec(p.q + it.q), end: it.durQ ? toSec(p.q + it.q + it.durQ) : undefined, text: it.text, joinNext: it.joinNext, color: it.color || null });
+      }
+    }
+    return out;
+  }
+
+  // Put the edited lyrics into the MusicXML (in place of the file's), for the sheet view.
+  // Works on a copy of the file, so rests split for words can be put back when the words go.
+  function writeXmlLyrics(doc, items, headAt, restAt) {
+    const orig = [...doc.getElementsByTagName('note')];
+    const copy = doc.cloneNode(true);
+    const twin = new Map();
+    [...copy.getElementsByTagName('note')].forEach((el, i) => twin.set(orig[i], el));
+    for (const l of [...copy.getElementsByTagName('lyric')]) l.remove();
+    const prevJoins = new Map();
+    const splits = new Map(); // rest -> [{at (quarters into the rest), ly}]
+    const sorted = items.slice().sort((a, b) => a.mi - b.mi || a.q - b.q);
+    for (const it of sorted) {
+      const h = headAt(it);
+      const r = h ? null : restAt(it);
+      if (!h && !r) continue;
+      const key = it.part + ':' + it.staff + ':' + (it.verse || 1);
+      const pj = prevJoins.get(key);
+      prevJoins.set(key, it.joinNext);
+      const ly = copy.createElement('lyric');
+      ly.setAttribute('number', String(it.verse || 1));
+      const sy = copy.createElement('syllabic');
+      sy.textContent = pj ? (it.joinNext ? 'middle' : 'end') : it.joinNext ? 'begin' : 'single';
+      const tx = copy.createElement('text');
+      tx.textContent = it.text;
+      ly.append(sy, tx);
+      if (h) addLyric(twin.get(h.el), ly);
+      else {
+        if (!splits.has(r)) splits.set(r, []);
+        splits.get(r).push({ at: it.q - r.q, ly });
+      }
+    }
+    for (const [r, words] of splits) splitRest(twin.get(r.el), r, words);
+    const out = new XMLSerializer().serializeToString(copy);
+    // the sheet view only takes text that starts with the XML header, which a copied document loses
+    return /^\s*<\?xml/.test(out) ? out : '<?xml version="1.0" encoding="UTF-8"?>' + out;
+  }
+
+  function addLyric(el, ly) {
+    const after = [...el.children].find((c) => c.nodeName === 'play' || c.nodeName === 'listen' || c.nodeName === 'footnote' || c.nodeName === 'level');
+    el.insertBefore(ly, after || null);
+  }
+
+  // Rest lengths in quarter notes -> [type, dots], longest first
+  const REST_VALUES = [[4, 'whole', 0], [3, 'half', 1], [2, 'half', 0], [1.5, 'quarter', 1], [1, 'quarter', 0], [0.75, 'eighth', 1],
+    [0.5, 'eighth', 0], [0.375, '16th', 1], [0.25, '16th', 0], [0.125, '32nd', 0], [0.0625, '64th', 0]];
+  function restValues(len) {
+    const out = [];
+    for (const [v, type, dots] of REST_VALUES) while (len >= v - 1e-6 && out.length < 16) { out.push({ v, type, dots }); len -= v; }
+    return len > 1e-6 ? null : out;
+  }
+
+  // Break a rest into shorter rests so each word starts on one, and hang the words on them
+  function splitRest(el, r, words) {
+    words.sort((a, b) => a.at - b.at);
+    const cuts = [...new Set(words.map((w) => Math.round(w.at * 1e4) / 1e4))].filter((x) => x > 1e-6 && x < r.durQ - 1e-6);
+    const bounds = [0, ...cuts, r.durQ];
+    const plan = [];
+    let ok = !r.tuplet;
+    for (let k = 0; ok && k + 1 < bounds.length; k++) {
+      const vals = restValues(bounds[k + 1] - bounds[k]);
+      if (!vals || vals.some((x) => Math.abs(x.v * r.div - Math.round(x.v * r.div)) > 1e-6)) ok = false;
+      else vals.forEach((x, j) => plan.push({ ...x, word: j === 0 ? bounds[k] : null }));
+    }
+    if (!ok || !cuts.length) {
+      // can't be split cleanly (or needn't be): the words that start with the rest go on it
+      for (const w of words) if (w.at < 1e-6) addLyric(el, w.ly);
+      return;
+    }
+    const parent = el.parentNode;
+    for (const p of plan) {
+      const n = el.cloneNode(true);
+      for (const c of [...n.children]) if (c.nodeName === 'type' || c.nodeName === 'dot' || c.nodeName === 'lyric') c.remove();
+      const rest = [...n.children].find((c) => c.nodeName === 'rest');
+      if (rest) rest.removeAttribute('measure');
+      const dur = [...n.children].find((c) => c.nodeName === 'duration');
+      if (dur) dur.textContent = String(Math.round(p.v * r.div));
+      // <type> and <dot> go straight after <voice> (or <duration>/<tie> if there's no voice)
+      const anchor = [...n.children].reverse().find((c) => c.nodeName === 'voice' || c.nodeName === 'tie' || c.nodeName === 'duration');
+      const ref = anchor ? anchor.nextSibling : null;
+      const type = n.ownerDocument.createElement('type');
+      type.textContent = p.type;
+      n.insertBefore(type, ref);
+      for (let d = 0; d < p.dots; d++) n.insertBefore(n.ownerDocument.createElement('dot'), ref);
+      if (p.word != null) for (const w of words) if (Math.abs(w.at - p.word) < 1e-4) addLyric(n, w.ly);
+      parent.insertBefore(n, el);
+    }
+    el.remove();
+  }
 
   // ---------------------------------------------------------------- .mxl (zipped MusicXML)
 
@@ -494,7 +830,7 @@
   }
   P.decodeText = decodeText;
 
-  P.parseMxl = async function (buffer) {
+  P.parseMxl = async function (buffer, opts) {
     const zip = await unzip(buffer);
     let rootPath = null;
     const container = await zip.read('META-INF/container.xml');
@@ -505,6 +841,6 @@
     if (!rootPath) rootPath = zip.names.find((nm) => /\.(xml|musicxml)$/i.test(nm) && !nm.startsWith('META-INF'));
     const xml = rootPath && (await zip.read(rootPath));
     if (!xml) throw new Error('No score found inside this .mxl file.');
-    return P.parseMusicXML(xml);
+    return P.parseMusicXML(xml, opts);
   };
 })();
