@@ -1,0 +1,306 @@
+// The app's instrument sounds (Web Audio). Several synthesized voices, plus a recorded grand piano
+// (Salamander Grand Piano by Alexander Holm, CC BY 3.0) when its samples are in samples/salamander/.
+(function () {
+  const P = (window.PIANO = window.PIANO || {});
+  let ctx = null, master = null, noiseBuf = null;
+  const held = new Map(); // midi -> voice (for keys held down)
+  const voices = new Set();
+
+  function ensure() {
+    if (!ctx) {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -18;
+      comp.ratio.value = 4;
+      master = ctx.createGain();
+      master.gain.value = 0.8;
+      master.connect(comp);
+      comp.connect(ctx.destination);
+    }
+    if (ctx.state === 'suspended') ctx.resume();
+    return ctx;
+  }
+
+  const freq = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  function noise() {
+    if (!noiseBuf) {
+      noiseBuf = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.25), ctx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    const s = ctx.createBufferSource();
+    s.buffer = noiseBuf;
+    return s;
+  }
+  // sine at f with its own gain envelope: starts at amp, dies away with time constant tau
+  function partial(f, amp, tau, t, out, detune = 0) {
+    const o = ctx.createOscillator();
+    o.frequency.value = f;
+    if (detune) o.detune.value = detune;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(amp, t + 0.003);
+    if (tau) g.gain.setTargetAtTime(0, t + 0.004, tau);
+    o.connect(g).connect(out);
+    o.start(t);
+    return o;
+  }
+
+  // ---------------------------------------------------------------- the voices
+  // Each returns { sources, env, length } (length: how long it rings if never released, seconds).
+
+  // A modelled acoustic piano: slightly stretched harmonics that die away faster the higher they
+  // are, two or three strings per note beating gently, a brighter tone when played harder, and the
+  // soft knock of the hammer.
+  function piano(m, vel, t, out) {
+    const f = freq(m), v = vel / 127;
+    const B = Math.min(0.002, 0.00012 * Math.pow(2, (m - 48) / 15)); // string stiffness
+    const len = 0.7 + 7 * Math.pow(Math.max(0, (108 - m) / 87), 2);  // low notes ring for longer
+    const sources = [];
+    const strings = m < 35 ? 1 : m < 47 ? 2 : 3;
+    for (let k = 1; k <= 16; k++) {
+      const fk = k * f * Math.sqrt(1 + B * k * k);
+      if (fk > 9000) break;
+      const hammer = Math.abs(Math.sin(Math.PI * k / 7.5)) * 0.85 + 0.15; // hammer strikes ~1/7.5 along
+      const amp = (hammer / Math.pow(k, 1.9 - 0.9 * v)) * 0.32;
+      const tau = len / (1 + 0.45 * (k - 1)) / 3;
+      for (let s = 0; s < (k <= 3 ? strings : 1); s++) {
+        sources.push(partial(fk, amp / (k <= 3 ? strings : 1), tau, t, out, (s - (strings - 1) / 2) * 1.6));
+      }
+    }
+    // hammer knock
+    const n = noise(), bp = ctx.createBiquadFilter(), ng = ctx.createGain();
+    bp.type = 'bandpass';
+    bp.frequency.value = Math.min(5000, f * 4 + 400);
+    bp.Q.value = 0.8;
+    ng.gain.setValueAtTime(0.10 * v, t);
+    ng.gain.setTargetAtTime(0, t, 0.008);
+    n.connect(bp).connect(ng).connect(out);
+    n.start(t);
+    n.stop(t + 0.1);
+    sources.push(n);
+    return { sources, length: len * 1.6 };
+  }
+
+  // Felt piano: muffled, warm and quiet, like an upright with the soft pedal down.
+  function soft(m, vel, t, out) {
+    const f = freq(m), v = vel / 127;
+    const len = 0.6 + 4 * Math.pow(Math.max(0, (108 - m) / 87), 2);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = Math.min(6000, 500 + 1500 * v + f * 1.5);
+    lp.Q.value = 0.3;
+    lp.connect(out);
+    const sources = [];
+    for (let k = 1; k <= 7; k++) {
+      if (k * f > 6000) break;
+      const s = partial(k * f * (1 + 0.0002 * k * k), (0.4 / Math.pow(k, 2.4)), len / (1 + 0.7 * (k - 1)) / 3, t, lp, k === 1 ? 0 : 3);
+      sources.push(s);
+    }
+    // felt thump
+    const n = noise(), nl = ctx.createBiquadFilter(), ng = ctx.createGain();
+    nl.type = 'lowpass';
+    nl.frequency.value = 350;
+    ng.gain.setValueAtTime(0.18 * v, t);
+    ng.gain.setTargetAtTime(0, t, 0.015);
+    n.connect(nl).connect(ng).connect(out);
+    n.start(t);
+    n.stop(t + 0.15);
+    sources.push(n);
+    return { sources, length: len * 1.4 };
+  }
+
+  // Electric piano (the bell-like tine sound of the 70s), made with frequency modulation.
+  function epiano(m, vel, t, out) {
+    const f = freq(m), v = vel / 127;
+    const len = 1.2 + 2.5 * Math.max(0, (100 - m) / 80);
+    const car = ctx.createOscillator();
+    car.frequency.value = f;
+    const mod = ctx.createOscillator();
+    mod.frequency.value = f;
+    const idx = ctx.createGain();
+    idx.gain.setValueAtTime(f * (0.8 + 2.2 * v), t);
+    idx.gain.setTargetAtTime(f * 0.3, t, 0.25);
+    mod.connect(idx).connect(car.frequency);
+    const tine = ctx.createOscillator(); // the metallic "ping" at the start
+    tine.frequency.value = f * 14;
+    const tg = ctx.createGain();
+    tg.gain.setValueAtTime(f * 2 * v, t);
+    tg.gain.setTargetAtTime(0, t, 0.03);
+    tine.connect(tg).connect(car.frequency);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.3, t + 0.002);
+    g.gain.setTargetAtTime(0, t + 0.003, len / 3);
+    car.connect(g).connect(out);
+    for (const o of [car, mod, tine]) o.start(t);
+    return { sources: [car, mod, tine], length: len * 1.5 };
+  }
+
+  // Music box: a plucked steel tine, pure and short, with its out-of-tune overtones.
+  function musicbox(m, vel, t, out) {
+    const f = freq(m);
+    const len = 0.8 + 1.5 * Math.max(0, (110 - m) / 60);
+    const sources = [
+      partial(f, 0.32, len / 3, t, out),
+      partial(f * 2, 0.05, len / 6, t, out),
+      partial(f * 5.4, 0.07, len / 12, t, out),
+      partial(f * 8.93, 0.03, len / 20, t, out),
+    ];
+    return { sources, length: len * 1.2 };
+  }
+
+  // Organ: steady drawbar tones that last as long as the key is held.
+  function organ(m, vel, t, out) {
+    const f = freq(m);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(1, t + 0.012);
+    g.connect(out);
+    const sources = [[0.5, 0.16], [1, 0.22], [2, 0.14], [3, 0.08], [4, 0.07], [6, 0.03]]
+      .filter(([r]) => r * f < 9000)
+      .map(([r, a]) => partial(f * r, a, 0, t, g));
+    return { sources, length: 30, sustain: true };
+  }
+
+  // The app's original simple sound.
+  function classic(m, vel, t, out) {
+    const f = freq(m);
+    const peak = 0.12 + 0.28 * (vel / 127);
+    const decay = 0.35 + Math.max(0, (100 - m) / 45);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(peak, t + 0.006);
+    env.gain.setTargetAtTime(peak * 0.35, t + 0.006, 0.12);
+    env.gain.setTargetAtTime(0, t + 0.25, decay);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(Math.min(12000, f * 8), t);
+    lp.frequency.setTargetAtTime(Math.min(8000, f * 3), t, 0.4);
+    const sources = [[1, 'triangle', 1], [2, 'sine', 0.35], [3, 'sine', 0.12]].map(([mult, type, g]) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = f * mult;
+      const gn = ctx.createGain();
+      gn.gain.value = g;
+      o.connect(gn).connect(lp);
+      o.start(t);
+      return o;
+    });
+    lp.connect(env).connect(out);
+    return { sources, length: decay * 6 + 1 };
+  }
+
+  // ---------------------------------------------------------------- recorded grand piano
+  // Salamander Grand Piano V3 by Alexander Holm, CC BY 3.0 (creativecommons.org/licenses/by/3.0/).
+  // One recording every 3 keys (A, C, D#, F# from A0 to C8); notes in between are pitched from the nearest.
+  const SAMPLE_NAMES = ['A0', 'C1', 'Ds1', 'Fs1', 'A1', 'C2', 'Ds2', 'Fs2', 'A2', 'C3', 'Ds3', 'Fs3', 'A3', 'C4', 'Ds4', 'Fs4',
+    'A4', 'C5', 'Ds5', 'Fs5', 'A5', 'C6', 'Ds6', 'Fs6', 'A6', 'C7', 'Ds7', 'Fs7', 'A7', 'C8'];
+  const sampled = { buffers: new Map(), state: 'none', promise: null }; // state: none | loading | ready | missing
+  function loadSamples(onProgress) {
+    if (sampled.promise) return sampled.promise;
+    ensure();
+    sampled.state = 'loading';
+    let done = 0;
+    sampled.promise = Promise.all(SAMPLE_NAMES.map(async (name, i) => {
+      const r = await fetch('samples/salamander/' + name + '.mp3');
+      if (!r.ok) throw new Error('missing ' + name);
+      const buf = await ctx.decodeAudioData(await r.arrayBuffer());
+      sampled.buffers.set(21 + i * 3, buf);
+      onProgress && onProgress(++done / SAMPLE_NAMES.length);
+    })).then(() => { sampled.state = 'ready'; return true; })
+      .catch((e) => { console.warn('Recorded piano not available:', e.message); sampled.state = 'missing'; sampled.promise = null; sampled.buffers.clear(); return false; });
+    return sampled.promise;
+  }
+  function grand(m, vel, t, out) {
+    if (sampled.state !== 'ready') return piano(m, vel, t, out); // until the recordings have loaded
+    const base = Math.max(21, Math.min(108, 21 + Math.round((m - 21) / 3) * 3));
+    const buf = sampled.buffers.get(base);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = Math.pow(2, (m - base) / 12);
+    const v = vel / 127;
+    const lp = ctx.createBiquadFilter(); // softer playing sounds darker, not just quieter
+    lp.type = 'lowpass';
+    lp.frequency.value = 1200 + 14000 * v * v;
+    const g = ctx.createGain();
+    g.gain.value = 0.25 + 0.95 * v;
+    src.connect(lp).connect(g).connect(out);
+    src.start(t);
+    return { sources: [src], length: buf.duration / src.playbackRate.value };
+  }
+
+  const VOICES = {
+    grand: { name: 'Grand piano (recorded)', make: grand },
+    piano: { name: 'Piano', make: piano },
+    soft: { name: 'Soft felt piano', make: soft },
+    epiano: { name: 'Electric piano', make: epiano },
+    musicbox: { name: 'Music box', make: musicbox },
+    organ: { name: 'Organ', make: organ },
+    classic: { name: 'Simple (the original sound)', make: classic },
+  };
+  let current = 'piano';
+
+  function makeVoice(midi, vel) {
+    ensure();
+    const t = ctx.currentTime + 0.002;
+    const env = ctx.createGain(); // overall level, used to let go of the key
+    env.connect(master);
+    const made = (VOICES[current] || VOICES.piano).make(midi, vel, t, env);
+    const stopAt = (when) => made.sources.forEach((s) => { try { s.stop(when); } catch (e) {} });
+    let released = false;
+    const voice = {
+      release(when = ctx.currentTime) {
+        if (released) return;
+        released = true;
+        const g = env.gain;
+        g.setValueAtTime(1, when);
+        g.setTargetAtTime(0, when, made.sustain ? 0.03 : 0.08); // the damper comes down
+        stopAt(when + 0.6);
+        setTimeout(() => env.disconnect(), (when - ctx.currentTime + 0.7) * 1000);
+      },
+    };
+    voices.add(voice);
+    stopAt(t + Math.min(made.length, 30)); // safety: nothing rings forever
+    made.sources[0].onended = () => voices.delete(voice);
+    return voice;
+  }
+
+  P.Synth = {
+    ensure,
+    get ctx() { return ctx; },
+    get output() { ensure(); return master; }, // used by the self-test to feed the synth into the "microphone"
+    voices: Object.fromEntries(Object.entries(VOICES).map(([k, v]) => [k, v.name])),
+    get voice() { return current; },
+    // Switch sound. For the recorded piano this loads the recordings first (resolves false if they aren't installed).
+    async setVoice(key, onProgress) {
+      if (!VOICES[key]) key = 'piano';
+      if (key === 'grand' && sampled.state !== 'ready') {
+        const ok = await loadSamples(onProgress);
+        if (!ok) return false;
+      }
+      current = key;
+      return true;
+    },
+    get samplesState() { return sampled.state; },
+    // Play a note for a fixed length (seconds)
+    play(midi, dur, vel = 80) {
+      if (!ctx || ctx.state !== 'running') ensure();
+      const v = makeVoice(midi, vel);
+      v.release(ctx.currentTime + Math.max(0.08, dur));
+    },
+    noteOn(midi, vel = 90) {
+      if (held.has(midi)) held.get(midi).release();
+      held.set(midi, makeVoice(midi, vel));
+    },
+    noteOff(midi) {
+      const v = held.get(midi);
+      if (v) { v.release(); held.delete(midi); }
+    },
+    stopAll() {
+      if (!ctx) return;
+      for (const v of [...voices]) v.release();
+      held.clear();
+    },
+  };
+})();

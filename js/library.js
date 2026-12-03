@@ -1,0 +1,96 @@
+// Song library: imported files are kept inside the app (IndexedDB), so they show up in a list
+// next to the built-in practice songs and open with one click.
+(function () {
+  const P = (window.PIANO = window.PIANO || {});
+  const DB_NAME = 'keyfall';
+  const STORE = 'songs';
+  let dbp = null;
+
+  function db() {
+    if (!dbp) {
+      dbp = new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'id' });
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    return dbp;
+  }
+
+  async function tx(mode, fn) {
+    const d = await db();
+    return new Promise((resolve, reject) => {
+      const t = d.transaction(STORE, mode);
+      const store = t.objectStore(STORE);
+      const result = fn(store);
+      t.oncomplete = () => resolve(result && 'result' in result ? result.result : result);
+      t.onerror = () => reject(t.error);
+    });
+  }
+
+  // Works out what a file is from its first bytes and returns a song, or throws.
+  async function parseBuffer(buf) {
+    const magic = String.fromCharCode(...new Uint8Array(buf.slice(0, 4)));
+    if (magic === 'MThd') return { kind: 'midi', song: P.parseMidi(buf) };
+    if (magic.startsWith('PK')) return { kind: 'xml', song: await P.parseMxl(buf) };
+    return { kind: 'xml', song: P.parseMusicXML(P.decodeText(new Uint8Array(buf))) };
+  }
+
+  P.Library = {
+    parseBuffer,
+
+    async list() {
+      const all = await tx('readonly', (s) => s.getAll());
+      // One-time update: songs imported before v0.2 were named from inside the file (often just
+      // "Piano"); name them after the file instead.
+      for (const e of all) {
+        if (e.fileTitle) continue;
+        e.title = e.fileName.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim() || e.title;
+        e.fileTitle = true;
+        await tx('readwrite', (s) => s.put(e));
+      }
+      return all.map(({ data, ...meta }) => meta).sort((a, b) => (b.lastPlayed || b.added) - (a.lastPlayed || a.added));
+    },
+
+    // Checks the file is readable, then stores it. Returns the new entry (with the parsed song).
+    async add(file) {
+      const buf = await file.arrayBuffer();
+      const { kind, song } = await parseBuffer(buf);
+      const base = file.name.replace(/\.[^.]+$/, '');
+      const entry = {
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+        title: base.replace(/[_]+/g, ' ').trim() || song.title || 'Untitled', // the file name; rename any time
+        fileTitle: true,
+        fileName: file.name,
+        kind,
+        noteCount: song.notes.length,
+        added: Date.now(),
+        lastPlayed: 0,
+        data: buf,
+      };
+      await tx('readwrite', (s) => s.put(entry));
+      return { entry, song };
+    },
+
+    async open(id) {
+      const entry = await tx('readonly', (s) => s.get(id));
+      if (!entry) throw new Error('That song is no longer in your library.');
+      const { song } = await parseBuffer(entry.data);
+      entry.lastPlayed = Date.now();
+      await tx('readwrite', (s) => s.put(entry));
+      return { entry, song };
+    },
+
+    async rename(id, title) {
+      const entry = await tx('readonly', (s) => s.get(id));
+      if (!entry) return;
+      entry.title = title;
+      await tx('readwrite', (s) => s.put(entry));
+    },
+
+    async remove(id) {
+      await tx('readwrite', (s) => s.delete(id));
+    },
+  };
+})();

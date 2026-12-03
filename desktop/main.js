@@ -1,0 +1,87 @@
+// Keyfall desktop shell (Electron). The app itself is the same web page in ../index.html;
+// this file only opens the window and handles things a desktop app needs (microphone permission, links).
+const { app, BrowserWindow, session, shell, systemPreferences, Menu, screen } = require('electron');
+const path = require('path');
+
+const isMac = process.platform === 'darwin';
+// `npm start` (not an installed build) is test mode: open on the second monitor without stealing focus,
+// and allow Claude's test scripts to look inside the running app on a local-only port.
+const isDev = !app.isPackaged;
+if (isDev) app.commandLine.appendSwitch('remote-debugging-port', '9223');
+
+function createWindow() {
+  let place = {};
+  if (isDev) {
+    const primary = screen.getPrimaryDisplay();
+    const other = screen.getAllDisplays().find((d) => d.id !== primary.id);
+    if (other) {
+      const a = other.workArea;
+      const width = Math.min(1280, a.width), height = Math.min(820, a.height);
+      place = { x: a.x + Math.round((a.width - width) / 2), y: a.y + Math.round((a.height - height) / 2), width, height };
+    }
+  }
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    ...place,
+    show: false,
+    minWidth: 820,
+    minHeight: 560,
+    backgroundColor: '#12141b',
+    title: 'Keyfall',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false, // keep listening and timing steady even when the window is behind another
+    },
+  });
+  win.once('ready-to-show', () => (isDev ? win.showInactive() : win.show()));
+  win.loadFile(path.join(__dirname, '..', 'index.html'));
+
+  // Links (e.g. to Audiveris) open in the normal browser, never inside the app.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file:')) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); }
+  });
+  return win;
+}
+
+app.whenReady().then(async () => {
+  // Allow the page to use the microphone (and MIDI keyboards); refuse anything else.
+  const allowed = new Set(['media', 'midi', 'midiSysex']);
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (permission === 'media') return callback(!(details.mediaTypes || []).includes('video'));
+    callback(allowed.has(permission));
+  });
+  session.defaultSession.setPermissionCheckHandler((wc, permission) => allowed.has(permission));
+  // Files the app saves (microphone recordings for troubleshooting) go straight to Downloads.
+  session.defaultSession.on('will-download', (e, item) => {
+    const path = require('path');
+    item.setSavePath(path.join(app.getPath('downloads'), item.getFilename()));
+    item.once('done', (ev, state) => { if (state === 'completed') shell.showItemInFolder(item.getSavePath()); });
+  });
+
+  // macOS asks the user once for microphone access; the reason shown comes from the build config.
+  if (isMac && systemPreferences.getMediaAccessStatus('microphone') !== 'granted') {
+    try { await systemPreferences.askForMediaAccess('microphone'); } catch (e) {}
+  }
+
+  if (isMac) {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
+    ]));
+  } else {
+    Menu.setApplicationMenu(null);
+  }
+
+  createWindow();
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+
+app.on('window-all-closed', () => { if (!isMac) app.quit(); });

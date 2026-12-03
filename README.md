@@ -1,1 +1,45 @@
-# Piano-app
+# Keyfall
+
+A piano practice app for Windows and Mac (also runs in a browser). Open sheet music and the notes fall toward an on-screen keyboard, with the real score scrolling along above. In **Wait for me** mode the song pauses until you play the right keys. It listens through the microphone, a MIDI keyboard, or your computer keys.
+
+## Use it
+
+- Open the **Library** and pick a practice song, or import a **MusicXML** (`.mxl`, `.musicxml`) or **MIDI** (`.mid`) file. You can also drag files onto the window. Imported songs stay in the library.
+- Click **Mic off** (top right) to turn listening on, and put the laptop near the piano. If the wrong octave lights up, use **Settings → Calibrate microphone**.
+- The top bar shows the song's current tempo, key and time signature, the progress bar has a timer, and **Marker** (M) / **Back** (B) let you return to a tricky spot.
+- **Settings → Sound** picks the piano sound: a recorded grand piano (the default), a modelled piano, soft felt piano, electric piano, music box, organ, or the original simple sound.
+- Only have a PDF or photo of the music? Convert it to MusicXML with [Audiveris](https://github.com/Audiveris/audiveris/releases) (free), then open the `.mxl`.
+
+Shortcuts: Space plays or pauses, R restarts, the arrow keys jump back or forward. A W S E D F T G Y H U J K play notes from your computer keyboard, and Z / X change the octave.
+
+## Desktop app (Windows and Mac)
+
+Keyfall runs as a desktop app built with Electron.
+
+- `npm install` once, then `npm start` opens the app for testing
+- `npm run dist:win` builds a Windows installer into `dist/`
+- Mac builds have to be made on a Mac. The GitHub workflow in `.github/workflows/build.yml` does this on GitHub's machines: run it from the Actions tab, or push a tag like `v0.1.0` to attach the builds to a Release.
+
+The Mac app isn't signed with a paid Apple developer certificate, so the first time you open it, macOS will refuse. Right-click Keyfall in Applications, choose **Open**, then confirm. If macOS says the app is "damaged", run `xattr -cr /Applications/Keyfall.app` in Terminal once.
+
+## Browser version
+
+`node serve.js`, then open http://localhost:5173. The microphone needs `localhost` or an `https://` address. It won't work on a plain `http://` address on your home network.
+
+## Files
+
+- `js/parsers.js` reads MIDI, MusicXML and `.mxl`, including repeats, endings and ties
+- `js/input.js` handles the microphone note detection, Web MIDI and computer keys
+- `js/app.js` runs the timing, wait mode, scoring, loops and controls
+- `js/renderer.js` draws the falling notes and keyboard
+- `js/sheet.js` draws the sheet-music strip using [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/) (BSD-3, in `lib/`)
+- `js/synth.js` makes the instrument sounds
+- `js/demo.js` holds the built-in public-domain practice songs
+- `samples/salamander/` holds the recorded grand piano
+
+## Licences
+
+Keyfall is released under the GNU GPL v3 (see `LICENSE`).
+
+- Recorded grand piano: [Salamander Grand Piano](https://tonejs.github.io/audio/salamander/) by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). If you use this sound in a video or recording, credit it as "Salamander Grand Piano by Alexander Holm (CC BY 3.0)".
+- Sheet music display: OpenSheetMusicDisplay, BSD-3 (`lib/OSMD-LICENSE.txt`).

@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keyfall · piano practice</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="toolbar">
+  <div class="tb-group">
+    <div class="brand">
+      <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="2" width="20" height="20" rx="5" fill="#1d2a40"/>
+        <rect x="10" y="4" width="4" height="7" rx="1.5" fill="#4f9dff"/>
+        <path d="M4.5 13.5h15v3.5a3 3 0 0 1-3 3h-9a3 3 0 0 1-3-3z" fill="#f4f4f1"/>
+        <path d="M9.5 13.5v6.5M14.5 13.5v6.5" stroke="#1d2a40" stroke-width="1.2"/>
+      </svg>
+      <span>Keyfall</span>
+    </div>
+    <button id="libraryBtn" class="tb-btn" title="Your songs">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7"/><path d="M20 4v11"/><circle cx="18" cy="16" r="2"/></svg>
+      <span>Library</span>
+    </button>
+    <input id="fileInput" type="file" accept=".mxl,.musicxml,.xml,.mid,.midi,.pdf,.png,.jpg,.jpeg" multiple hidden>
+  </div>
+
+  <span class="tb-sep"></span>
+
+  <div class="tb-group">
+    <button id="restartBtn" class="tb-btn icon" title="Start over (R)">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.4"/><path d="M3 4v5h5"/></svg>
+    </button>
+    <button id="playBtn" class="play-btn" title="Play / pause (space)">
+      <svg class="i-play" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 8 5.2z" fill="currentColor"/></svg>
+      <svg class="i-pause" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.5" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4.5" height="14" rx="1.2" fill="currentColor"/></svg>
+      <span id="playLbl">Play</span>
+    </button>
+  </div>
+
+  <div id="modeSeg" class="seg" role="radiogroup" aria-label="Mode">
+    <button data-v="wait" class="on" role="radio" title="The song waits for you to play the right keys">Wait for me</button>
+    <button data-v="flow" role="radio" title="The song keeps going: play along in time">Play along</button>
+    <button data-v="listen" role="radio" title="Just listen to how the song goes">Listen</button>
+  </div>
+
+  <div id="handsSeg" class="seg hands" role="radiogroup" aria-label="Hands">
+    <button data-v="both" class="on" role="radio" title="Practise both hands">Both</button>
+    <button data-v="R" role="radio" title="Practise the right hand (blue)"><i class="dot r"></i>Right</button>
+    <button data-v="L" role="radio" title="Practise the left hand (orange)"><i class="dot l"></i>Left</button>
+  </div>
+
+  <label class="speed" title="Practice speed. Double-click to go back to 100%">
+    <span>Speed</span>
+    <input id="tempo" type="range" min="25" max="150" step="5" value="100">
+    <output id="tempoOut">100%</output>
+  </label>
+
+  <span class="tb-sep"></span>
+
+  <div class="tb-group tools">
+    <button id="fitBtn" class="tb-btn tool" title="Fit the keyboard to this song (its lowest to highest note, plus 3 keys either side). Click again for all 88 keys">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h5M5.5 9.5 8 12l-2.5 2.5M21 12h-5M18.5 9.5 16 12l2.5 2.5"/><path d="M12 5v14"/></svg>
+      <span class="lbl">Fit</span>
+    </button>
+    <button id="loopBtn" class="tb-btn tool" title="Practise one part on repeat: press at the start of the part, then at its end">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/></svg>
+      <span class="lbl" id="loopLbl">Loop</span>
+    </button>
+    <button id="markAdd" class="tb-btn tool" title="Put a marker here (M)">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h10l-2 3.5L15 11H5"/><path d="M18 15v6M15 18h6"/></svg>
+      <span class="lbl">Marker</span>
+    </button>
+    <button id="markGo" class="tb-btn tool" title="Jump back to the marker behind you (B)" disabled>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+      <span class="lbl">Back</span>
+    </button>
+  </div>
+
+  <div class="spacer"></div>
+
+  <span id="midiStatus" class="status"></span>
+  <button id="micBtn" class="mic-pill" title="Listen to your piano with the microphone">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    <span id="micLbl">Mic off</span>
+    <span id="micMeter" class="meter" title="Microphone level"><span></span></span>
+  </button>
+  <button id="settingsBtn" class="tb-btn icon" title="Settings">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>
+  </button>
+</header>
+
+<div id="progress" class="progress" title="Click to jump. Click a marker to go to it, right-click it to remove it.">
+  <div class="loopband"></div>
+  <div class="fill"></div>
+  <div id="markers" class="markers"></div>
+  <span id="timer" class="timer"></span>
+</div>
+
+<section id="sheetWrap" class="sheet-wrap">
+  <div id="sheet" class="sheet"></div>
+  <div class="playhead"></div>
+  <div id="sheetMsg" class="sheet-msg"></div>
+</section>
+
+<main id="stageWrap">
+  <canvas id="stage"></canvas>
+  <div id="hud" class="hud">
+    <div id="songTitle" class="title"></div>
+    <div id="songInfo" class="song-info" title="Click for everything the sheet music says about this song"></div>
+    <div id="status" class="status-line"></div>
+  </div>
+  <div id="score" class="score"></div>
+</main>
+
+<div id="settings" class="panel" hidden>
+  <h3>Settings</h3>
+  <label class="slider">Sound
+    <span class="row sound-row"><select id="optSound"></select><button id="soundTry" title="Hear this sound">Try</button></span>
+  </label>
+  <p id="soundNote" class="hint"></p>
+  <label><input type="checkbox" id="optNames" checked> Show note names</label>
+  <label><input type="checkbox" id="optOther"> Play the other hand for me</label>
+  <label><input type="checkbox" id="optMySound" checked> Make a sound when I use computer keys</label>
+  <label><input type="checkbox" id="optOctave"> Accept any octave (easier)</label>
+  <label><input type="checkbox" id="optChords" checked> Show chord names</label>
+  <label><input type="checkbox" id="optSheet" checked> Show sheet music</label>
+  <label class="slider">Microphone sensitivity
+    <input type="range" id="optSens" min="1" max="10" step="1" value="5">
+  </label>
+  <button id="calibBtn">Calibrate microphone</button>
+  <p id="calibNote" class="hint"></p>
+  <button id="recBtn" title="Saves what the microphone hears (up to 90 seconds) and the notes Keyfall heard, to your Downloads folder">Record a mic sample</button>
+  <button id="midiBtn">Connect a MIDI keyboard</button>
+  <p class="hint">Computer keys: A W S E D F T G Y H U J K play C to C. Z and X move down or up an octave.</p>
+  <button id="settingsClose">Done</button>
+</div>
+
+<div id="library" class="library">
+  <div class="lib-inner">
+    <div class="lib-head">
+      <div>
+        <h2>Your songs</h2>
+        <p class="hint">Import MusicXML (.mxl, .musicxml) or MIDI (.mid) once and it stays here. You can also drag files onto this window.</p>
+      </div>
+      <div class="row">
+        <button id="importBtn" class="primary">Import songs</button>
+        <button id="libClose" hidden>Back to song</button>
+      </div>
+    </div>
+    <div id="libSongs" class="lib-list"></div>
+
+    <h2 class="lib-sub">Practice songs</h2>
+    <div id="libDemos" class="lib-list"></div>
+
+    <div class="lib-tips">
+      <p><b>How it works:</b> pick a song, click <b>Mic off</b> (top right) to turn listening on, and put the laptop near your piano. In <b>Wait for me</b> mode the song pauses until you play the glowing keys. Blue is your right hand and orange your left.</p>
+      <p>Only have a PDF or a photo of the music? Turn it into MusicXML with the free app <a href="https://github.com/Audiveris/audiveris/releases" target="_blank" rel="noopener">Audiveris</a>, then import the .mxl file. Many songs on musescore.com can also be downloaded as MusicXML.</p>
+    </div>
+  </div>
+</div>
+
+<div id="infoPanel" class="panel info-panel" hidden></div>
+
+<div id="calib" class="modal" hidden>
+  <div class="modal-box">
+    <h3>Calibrate the microphone</h3>
+    <p id="calibText">Play <b>middle C</b> (the key with the red dot) <b>3 times</b>, about a second apart.</p>
+    <div id="calibDots" class="calib-dots"><span></span><span></span><span></span></div>
+    <p id="calibHeard" class="hint">Listening…</p>
+    <div class="row">
+      <button id="calibCancel">Cancel</button>
+      <button id="calibDone" class="primary" hidden>Done</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<div id="drop" class="drop" hidden>Drop your sheet music file</div>
+
+<script src="lib/opensheetmusicdisplay.min.js"></script>
+<script src="js/parsers.js"></script>
+<script src="js/chords.js"></script>
+<script src="js/demo.js"></script>
+<script src="js/library.js"></script>
+<script src="js/synth.js"></script>
+<script src="js/input.js"></script>
+<script src="js/sheet.js"></script>
+<script src="js/renderer.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
