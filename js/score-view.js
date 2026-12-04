@@ -15,6 +15,10 @@
     if (!b) return null;
     if (b.chordOnly) return { kind: 'chords' };
     if (!b.measures || !b.measures.length) return null;
+    // a guitar part on the piano: the piano version written from its notes (a grand staff)
+    const gtrPart = b.gp && (b.gp.parts.find((p) => p.index === b.gp.part) || {}).stringed !== false;
+    if (b.source && b.source.kind === 'gp' && S.instrument === 'piano' && gtrPart && b.xml)
+      return { kind: 'score', bytes: new TextEncoder().encode(b.xml), tracks: null, key: (S.songKey || b.title) + ':gpxml' + b.gp.part };
     if (b.source && b.source.kind === 'gp') return { kind: 'score', bytes: b.source.bytes, tracks: [b.gp.part], key: (S.songKey || b.title) + ':gp' + b.gp.part };
     if (b.xml) return { kind: 'score', bytes: new TextEncoder().encode(b.xml), tracks: null, key: (S.songKey || b.title) + ':xml' + b.xml.length };
     return null;
@@ -382,12 +386,13 @@
 
   // ---------------------------------------------------------------- open, close, wiring
   function fillParts() {
-    const st = S(), gp = st.instrument === 'guitar' && st.baseSong && st.baseSong.gp;
+    if (!P.app) return; // (still starting up)
+    const st = S(), list = P.app.partList();
     const sel = $('spPart');
-    sel.hidden = !(gp && gp.parts.length > 1);
+    sel.hidden = list.length < 2;
     if (sel.hidden) return;
-    sel.innerHTML = gp.parts.map((p) => `<option value="${p.index}">${esc(p.name)}${p.bass ? ' (bass)' : ''}</option>`).join('');
-    sel.value = String(gp.part);
+    sel.innerHTML = list.map((p) => `<option value="${p.index}">${esc(p.label)}</option>`).join('');
+    sel.value = String(st.baseSong.gp.part);
   }
   function show(on) {
     open = on;
@@ -478,6 +483,11 @@
       return Math.max(60, Math.ceil(s.offsetHeight || s.getBoundingClientRect().height));
     },
     // Scroll the line so song time sits under the playhead (at playX), drawn at `scale`
+    // Where song time t is along the strip (its own pixels), for dragging it
+    xAt(st, t) {
+      const p = strip && strip.ready && st.baseSong && strip.posAt(st.baseSong.measures, t);
+      return p ? p.x : null;
+    },
     draw(st, playX, scale) {
       if (!strip || !strip.ready) return;
       const p = strip.posAt(st.baseSong.measures, st.time);

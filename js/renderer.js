@@ -51,6 +51,31 @@
     return { lo, hi, keys, kbTop: barTop - kbH, kbH, barTop, ww, W, H };
   }
 
+  // How red a falling note's outline glows (0-1): a wrong note played while it was wanted (holds, then fades),
+  // a string of a chord that counted without it (flashes, then fades), a note let go by in play-along (stays)
+  P.noteRed = (grp, nowMs) => {
+    let red = 0;
+    for (const n of grp) {
+      if (n.state === 'missed') red = Math.max(red, 0.75);
+      const w = nowMs - (n.wrongAt || -1e9), m = nowMs - (n.missAt || -1e9);
+      if (w >= 0 && w < 900) red = Math.max(red, w < 250 ? 1 : 1 - (w - 250) / 650);
+      if (m >= 0 && m < 1000) red = Math.max(red, (1 - m / 1000) * (0.55 + 0.45 * Math.cos(m / 55)));
+    }
+    return red;
+  };
+  // The red outline and glow, around the shape just drawn (its path is still current)
+  P.redOutline = (c, red, ui) => {
+    if (!(red > 0.02)) return;
+    c.save();
+    c.shadowColor = `rgba(255,50,50,${red})`;
+    c.shadowBlur = 20 * ui;
+    c.lineWidth = 3.5 * ui;
+    c.strokeStyle = `rgba(255,86,86,${red})`;
+    c.stroke();
+    c.stroke(); // twice: a stronger glow
+    c.restore();
+  };
+
   function roundRect(x, y, w, h, r) {
     r = Math.max(0, Math.min(r, w / 2, h / 2));
     ctx.beginPath();
@@ -247,9 +272,8 @@
             const isTarget = step && step.notes.includes(n) && !n.hit;
             let fill;
             if (!active) fill = COLORS.other;
-            else if (n.state === 'missed') fill = 'rgba(255,92,92,0.55)';
             else fill = COLORS[n.hand];
-            ctx.globalAlpha = active && n.hit ? 0.45 : 1;
+            ctx.globalAlpha = active && (n.hit || n.state === 'missed') ? 0.45 : 1;
             roundRect(x, yb - h, w, h, Math.min(5 * ui, w / 3));
             ctx.fillStyle = fill;
             ctx.fill();
@@ -257,6 +281,8 @@
               ctx.lineWidth = (isTarget ? 2 + pulse * 1.5 : 1) * ui;
               ctx.strokeStyle = isTarget ? '#ffffff' : COLORS[n.hand + 'dark'];
               ctx.stroke();
+              ctx.globalAlpha = 1;
+              P.redOutline(ctx, P.noteRed([n], nowMs), ui);
             }
             ctx.globalAlpha = 1;
             if (S.opts.names && active && w >= 12 && h >= 15 * ui) {

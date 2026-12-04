@@ -75,6 +75,7 @@
   // so for each expected note we only ask: "did the energy at this note's harmonics just jump up?"
   const WEIGHTS = [1, 0.8, 0.6, 0.4, 0.3];
   const mic = { on: false, stream: null, analyser: null, spec: null, wave: null, state: new Map(), free: new Map(), recent: new Map(), level: 0, threshold: 16, noise: null,
+    leeway: 40, // how far out of tune (cents) a note may be and still count: guitars drift, pianos go out of tune
     // Below this pitch (Hz) the speaker or mic can't carry a note's fundamental, so a note is
     // recognised from its harmonics instead. Set by "Calibrate microphone" (0 = not calibrated).
     weakBelow: +(localStorage.getItem('keyfall.weakBelow') || 0) };
@@ -205,7 +206,7 @@
     // lower, whose overtones land on the same frequencies.
     const peak = (f) => {
       const c = Math.round(f / binHz);
-      const span = Math.max(1, Math.round(c * 0.025));
+      const span = Math.max(1, Math.round(c * (Math.pow(2, mic.leeway / 1200) - 1)));
       let p = 0, n = 0;
       for (let b = c - span; b <= c + span; b++) {
         if (b <= 0 || b >= nb) continue;
@@ -247,9 +248,13 @@
 
     // Louder than the notes a half step either side (rejects near-misses). Compared at each note's
     // exact frequency bin; at the very bottom neighbouring notes share a bin, so it can't tell.
-    const bin = (mm) => Math.round((440 * Math.pow(2, (mm - 69) / 12)) / binHz);
+    // The note is found where it actually rings (within the tuning leeway), and its neighbours are measured a
+    // half step from there, so a string a little flat or sharp isn't beaten by the note next to it.
     const neighborOk = (m) => {
-      const b = bin(m), bl = bin(m - 1), bh = bin(m + 1);
+      const f0 = 440 * Math.pow(2, (m - 69) / 12), r = Math.pow(2, mic.leeway / 1200);
+      let b = Math.round(f0 / binHz);
+      for (let x = Math.max(1, Math.floor(f0 / r / binHz)); x <= Math.min(nb - 1, Math.ceil((f0 * r) / binHz)); x++) if (spec[x] > spec[b]) b = x;
+      const bl = Math.round(b / 1.059463), bh = Math.round(b * 1.059463);
       return bl === b || bh === b || (spec[b] > spec[bl] + 1 && spec[b] > spec[bh] + 1);
     };
 
@@ -352,8 +357,9 @@
       for (let k = 1; k <= 12 && k * f0 < maxF; k++) {
         const c = (k * f0) / binHz;
         // a third of a semitone either side; piano strings' higher harmonics run a little sharp
-        const b0 = Math.max(1, Math.round(c * 0.982) - 1);
-        const b1 = Math.min(nb - 1, Math.round(c * (1.018 + 0.0003 * k * k)) + 1);
+        const lw = Math.max(0.018, Math.pow(2, mic.leeway / 1200) - 1); // the tuning leeway, at least a third of a semitone
+        const b0 = Math.max(1, Math.round(c * (1 - lw)) - 1);
+        const b1 = Math.min(nb - 1, Math.round(c * (1 + lw + 0.0003 * k * k)) + 1);
         let a = 0, bin = b0;
         for (let b = b0; b <= b1; b++) if (arr[b] > a) { a = arr[b]; bin = b; }
         out.push({ k, a, b0, b1, bin });
@@ -515,8 +521,18 @@
     const out = ctx.createGain();
     out.gain.value = Math.pow((o.volume == null ? 70 : o.volume) / 100, 2) * (drive ? 0.5 : 1.4);
     node.connect(cab).connect(mid).connect(out).connect(ctx.destination);
-    mic.input.connect(hp);
-    mic.mon = { first: hp, out };
+    // One guitar, both ears: an interface sends input 1 as the left channel only, so the two inputs are mixed
+    // into one (mono) signal, which then plays in both ears
+    const sp = ctx.createChannelSplitter(2);
+    const mono = ctx.createGain();
+    mono.channelCount = 1;
+    mono.channelCountMode = 'explicit';
+    mono.gain.value = mic.input === mic.raw ? 0.75 : 1;
+    sp.connect(mono, 0);
+    sp.connect(mono, 1);
+    mono.connect(hp);
+    mic.input.connect(sp);
+    mic.mon = { first: sp, out };
   }
 
   // How loud each input of the device is right now (0-1), for the level meters: [input 1, input 2]

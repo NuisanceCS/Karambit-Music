@@ -24,23 +24,56 @@
     }
   }
 
-  // The parts in the file a guitar can play: stringed tracks with notes (no drums)
+  // The parts in the file that can be played: every track with notes but the drums. Stringed ones (guitars,
+  // basses) keep their strings and frets; the others (keys, vocals, strings...) can be played on the piano.
+  // (Guitar Pro gives every track strings, a piano's too: a part is a guitar's or bass's when it's a guitar or bass
+  // sound (General MIDI 24-39), a banjo/sitar/koto-like one (104-107), or it's written as tab)
+  const isStringed = (st, tr) => {
+    if (!st || !st.isStringed || st.tuning.length < 4) return false;
+    const prog = tr && tr.playbackInfo ? tr.playbackInfo.program : -1;
+    return (prog >= 24 && prog <= 39) || (prog >= 104 && prog <= 107) || !!st.showTablature;
+  };
   function partsOf(score) {
     const out = [];
     for (const tr of score.tracks) {
       const st = tr.staves[0];
-      if (!st || tr.isPercussion || st.isPercussion || !st.isStringed || st.tuning.length < 4) continue;
+      if (!st || tr.isPercussion || st.isPercussion) continue;
       let notes = 0;
-      for (const bar of st.bars) for (const v of bar.voices) for (const b of v.beats) notes += b.notes.length;
+      for (const sf of tr.staves) for (const bar of sf.bars) for (const v of bar.voices) for (const b of v.beats) notes += b.notes.length;
       if (!notes) continue;
-      const low = Math.min(...st.tuning);
+      const stringed = isStringed(st, tr);
       const name = (tr.name || '').trim() || 'Track ' + (tr.index + 1);
-      out.push({ index: tr.index, name, strings: st.tuning.length, notes, bass: low < 36 || /bass/i.test(name) });
+      out.push({ index: tr.index, name, stringed, strings: stringed ? st.tuning.length : 0, notes, bass: stringed && (Math.min(...st.tuning) < 36 || /bass/i.test(name)) });
     }
     return out;
   }
-  // The part to open when nobody has chosen: the first guitar (not bass) part, else the first part
-  const defaultPart = (parts) => (parts.find((p) => !p.bass && p.strings === 6) || parts.find((p) => !p.bass) || parts[0] || null);
+  // The part to open when nobody has chosen: the first guitar (not bass) part, else any guitar, else the first part
+  const defaultPart = (parts) => (parts.find((p) => p.stringed && !p.bass && p.strings === 6) || parts.find((p) => p.stringed && !p.bass) || parts.find((p) => p.stringed) || parts[0] || null);
+
+  // How the note is played, for showing on the falling notes: bends, slides, hammer-ons and pull-offs,
+  // vibrato and harmonics (shown only; the app listens for the note itself)
+  const steps = (q) => { // a bend in quarter tones -> "¼", "½", "full", "1½"...
+    if (q === 4) return 'full';
+    const whole = Math.floor(q / 4), rest = q % 4;
+    return (whole ? String(whole) : '') + (['', '¼', '½', '¾'][rest] || '');
+  };
+  function techOf(n) {
+    const t = {};
+    if (n.hasBend && n.bendPoints && n.bendPoints.length) {
+      const q = Math.round(Math.max(...n.bendPoints.map((p) => p.value)));
+      if (q > 0) t.bend = steps(q);
+    }
+    const so = n.slideOutType;
+    if (so === 1 || so === 2) { t.slide = n.slideTarget && n.slideTarget.fret < n.fret ? 'down' : 'up'; t.slideTo = true; } // into the next note
+    else if (so === 3 || so === 6) t.slide = 'up';
+    else if (so === 4 || so === 5) t.slide = 'down';
+    if (n.slideInType === 1) t.slideIn = 'up';
+    else if (n.slideInType === 2) t.slideIn = 'down';
+    if (n.hammerPullOrigin) t.hp = n.fret > n.hammerPullOrigin.fret ? 'h' : 'p';
+    if (n.vibrato) t.vib = true;
+    if (n.harmonicType) t.harm = true;
+    return Object.keys(t).length ? t : null;
+  }
 
   // The order the bars are played in (repeats, endings, D.C./D.S. jumps), each with its start tick and tempo changes
   function playOrder(at, settings, score) {
@@ -51,13 +84,15 @@
 
   function songOf(score, at, settings, trackIndex, bytes) {
     const parts = partsOf(score);
-    if (!parts.length) throw new Error('This Guitar Pro file has no guitar part to play (only drums, or no notes).');
+    if (!parts.length) throw new Error('This Guitar Pro file has no part to play (only drums, or no notes).');
     const part = parts.find((p) => p.index === trackIndex) || defaultPart(parts);
     const track = score.tracks[part.index];
     const staff = track.staves[0];
     const nS = staff.tuning.length;
     const tuning = staff.tuning.slice().reverse(); // alphaTab lists the highest string first; Karambit the lowest
     const capo = staff.capo || 0;
+    // keys and other unstringed parts: every staff (a piano's two are the right and left hands)
+    const keyStaves = part.stringed ? null : track.staves.filter((st) => !st.isPercussion);
     const order = playOrder(at, settings, score);
     if (!order.length) throw new Error('This Guitar Pro file has no bars.');
 
@@ -95,7 +130,29 @@
       const idx = mb.masterBar.index;
       bars.push(toSec(mb.start));
       measures.push({ index: idx, start: toSec(mb.start), end: toSec(mb.end), lenQ: (mb.end - mb.start) / QT }); // the written bar played when
-      const bar = staff.bars[idx];
+      if (keyStaves) keyStaves.forEach((st, si) => {
+        const kb = st.bars[idx];
+        if (kb) for (const voice of kb.voices) for (const beat of voice.beats) {
+          if (beat.isRest || !beat.notes.length) continue;
+          const t0 = mb.start + beat.playbackStart;
+          const start = toSec(t0), end = toSec(t0 + beat.playbackDuration);
+          for (const n of beat.notes) {
+            if (n.isDead) continue;
+            if (n.isTieDestination && n.tieOrigin && lastOf.has(n.tieOrigin.id)) {
+              const k = lastOf.get(n.tieOrigin.id);
+              k.dur = Math.max(k.dur, end - k.start - 0.01);
+              lastOf.set(n.id, k);
+              continue;
+            }
+            const midi = n.realValue;
+            if (!(midi >= 0 && midi < 128)) continue;
+            const k = { midi, start, dur: Math.max(0.05, (end - start) * 0.95), hand: keyStaves.length > 1 && si > 0 ? 'L' : 'R', vel: n.isGhost ? 50 : 84 };
+            notes.push(k);
+            lastOf.set(n.id, k);
+          }
+        }
+      });
+      const bar = keyStaves ? null : staff.bars[idx];
       if (bar) for (const voice of bar.voices) for (const beat of voice.beats) {
         if (beat.isRest || !beat.notes.length) continue;
         const t0 = mb.start + beat.playbackStart;
@@ -113,6 +170,8 @@
           const midi = tuning[nS - str] + fret;
           if (!(midi >= 0 && midi < 128)) continue;
           const k = { midi, start, dur: Math.max(0.05, (end - start) * 0.95), hand: 'R', vel: n.isGhost ? 50 : 84, str, fret };
+          const tech = techOf(n);
+          if (tech) k.tech = tech;
           notes.push(k);
           lastOf.set(n.id, k);
         }
@@ -154,13 +213,61 @@
       info,
       beats: num,
       tempoMap: segs.map((s) => ({ t: s.sec, bpm: s.bpm })),
-      guitar: { tuning, capo, tab: true },
+      guitar: part.stringed ? { tuning, capo, tab: true } : undefined,
       gp: { part: part.index, parts },
       measures,
       source: { kind: 'gp', bytes: new Uint8Array(bytes) }, // for drawing the whole tab (score view)
     };
     if (syls.length && P.lyricsOut) Object.assign(song, P.lyricsOut(syls));
+    try { pianoSheet(song, score, part.stringed ? staff : null, keyStaves, toSec); } catch (e) { console.warn('No sheet music for this part:', e); }
     return song;
+  }
+
+  // Sheet music for the piano, written from this part's notes (a tab becomes a grand staff: below middle C on
+  // the bass staff). The bars are written once each, in the file's order, so Karambit's bar list (song.measures,
+  // which points at written bars) lines up with them and repeats jump back, just as on the tab.
+  function pianoSheet(song, score, gtrStaff, keyStaves, toSec) {
+    if (!P.midiToScore) return;
+    const QT = 960, notes = [], lastOf = new Map(), timeSigs = [], keySigs = [];
+    let sig = '', key = '';
+    for (const mb of score.masterBars) {
+      const t0 = mb.start;
+      let num = mb.timeSignatureNumerator, den = mb.timeSignatureDenominator;
+      const len = mb.calculateDuration ? mb.calculateDuration() : (num * 4 * QT) / den;
+      if (Math.abs(len - (num * 4 * QT) / den) > 1) { num = Math.max(1, Math.round(len / ((4 * QT) / den))); } // a pickup bar
+      if (num + '/' + den !== sig) { timeSigs.push({ tick: t0, num, den }); sig = num + '/' + den; }
+      const ks = mb.keySignature + ':' + mb.keySignatureType;
+      if (ks !== key) { keySigs.push({ tick: t0, fifths: mb.keySignature | 0, minor: mb.keySignatureType === 1 }); key = ks; }
+      const staves = gtrStaff ? [gtrStaff] : keyStaves || [];
+      staves.forEach((st, si) => {
+        const bar = st.bars[mb.index];
+        if (bar) for (const voice of bar.voices) for (const beat of voice.beats) {
+          if (beat.isRest || !beat.notes.length) continue;
+          const on = t0 + beat.playbackStart, off = on + beat.playbackDuration;
+          for (const n of beat.notes) {
+            if (n.isDead) continue;
+            if (n.isTieDestination && n.tieOrigin && lastOf.has(n.tieOrigin.id)) {
+              const k = lastOf.get(n.tieOrigin.id);
+              k.off = Math.max(k.off, off);
+              lastOf.set(n.id, k);
+              continue;
+            }
+            const midi = n.realValue;
+            if (!(midi >= 0 && midi < 128)) continue;
+            const hand = gtrStaff ? (midi < 60 ? 'L' : 'R') : keyStaves.length > 1 && si > 0 ? 'L' : 'R';
+            const k = { midi, on, off, hand };
+            notes.push(k);
+            lastOf.set(n.id, k);
+          }
+        }
+      });
+    }
+    if (!notes.length) return;
+    const sheet = P.midiToScore({ tpq: QT, notes, timeSigs, keySigs, toSec, lyrics: [], lyricItems: null });
+    if (!sheet || sheet.measures.length < score.masterBars.length) return; // the bars wouldn't line up
+    song.xml = sheet.xml;
+    song.autoSheet = true;
+    song.staffMap = sheet.staffCount === 2 ? [{ part: 0, staff: 1 }, { part: 0, staff: 2 }] : [{ part: 0, staff: 1 }];
   }
 
   P.GuitarPro = {

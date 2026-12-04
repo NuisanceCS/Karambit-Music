@@ -246,6 +246,43 @@
     for (let str = a; str <= b; str++) if (!fretted.some((n) => n.str === str && n.fret >= fret)) return null;
     return { fret, a, b };
   }
+  // A note block whose upper half bends over to the right (a bend: the pitch goes up, like moving up the neck)
+  function bentPath(x, yb, w, h, dx, r) {
+    const top = yb - h, y1 = yb - h * 0.45; // the bend starts a little below the middle
+    r = Math.max(0, Math.min(r, w / 2, h / 4));
+    ctx.beginPath();
+    ctx.moveTo(x + r, yb);
+    ctx.lineTo(x + w - r, yb);
+    ctx.arcTo(x + w, yb, x + w, yb - r, r);
+    ctx.lineTo(x + w, y1);
+    ctx.bezierCurveTo(x + w, y1 - (y1 - top) * 0.55, x + w + dx, top + (y1 - top) * 0.35, x + w + dx, top + r);
+    ctx.arcTo(x + w + dx, top, x + w + dx - r, top, r);
+    ctx.lineTo(x + dx + r, top);
+    ctx.arcTo(x + dx, top, x + dx, top + r, r);
+    ctx.bezierCurveTo(x + dx, top + (y1 - top) * 0.35, x, y1 - (y1 - top) * 0.55, x, y1);
+    ctx.lineTo(x, yb - r);
+    ctx.arcTo(x, yb, x + r, yb, r);
+    ctx.closePath();
+  }
+  // "½" -> 1, "full" -> 2, "1½" -> 3 (half steps)
+  const bendSemis = (b) => (b === 'full' ? 2 : (parseInt(b, 10) || 0) * 2 + ({ '¼': 0.5, '½': 1, '¾': 1.5 }[b.replace(/^\d+/, '')] || 0));
+
+  // The playing marks of a block of notes: "↗ full" (bend), "╱" "╲" (slide up / down), "h" "p", "~" (vibrato), "harm."
+  function techTags(grp) {
+    const out = [];
+    const add = (s) => { if (!out.includes(s)) out.push(s); };
+    for (const n of grp) {
+      const t = n.tech;
+      if (!t) continue;
+      if (t.slideIn) add(t.slideIn === 'up' ? '╱in' : '╲in');
+      if (t.hp) add(t.hp);
+      if (t.bend) add('↑ ' + t.bend);
+      if (t.slide) add(t.slide === 'up' ? 'sl ╱' : 'sl ╲');
+      if (t.vib) add('~');
+      if (t.harm) add('harm.');
+    }
+    return out.join('  ');
+  }
   function drawBarre(geo, br, dashed) {
     const c = cellOf(geo, br.fret);
     const y1 = geo.yOfStr(br.a), y2 = geo.yOfStr(br.b);
@@ -294,6 +331,50 @@
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(n);
       }
+      const tagList = []; // playing marks, drawn over all the notes
+      // Slides first, under the notes: a band from the sliding note into the note it slides to (or, for a slide
+      // in or out of nowhere, a short slanted tail), so the two read as one movement along the string
+      const blockW = (f) => { const c = cellOf(geo, f); return Math.max(14 * ui, c.w * 0.8); };
+      ctx.lineCap = 'round';
+      for (const grp of groups.values()) {
+        for (const n of grp) {
+          const tk = n.tech;
+          if (!tk || !(tk.slide || tk.slideIn) || !n.str) continue;
+          const yb = yOf(n.start), top = yOf(n.start + n.dur);
+          if (yb < 0) continue;
+          const h = Math.max(16 * ui, yb - top - 2 * ui), w = blockW(n.fret), cx = xOf(geo, n.fret);
+          const lw = Math.max(6 * ui, w * 0.42);
+          ctx.strokeStyle = strColor(n.str);
+          ctx.globalAlpha = n.hit && S.mode !== 'listen' ? 0.35 : 0.85;
+          ctx.lineWidth = lw;
+          if (tk.slide) {
+            let to = null;
+            if (tk.slideTo) {
+              if (n._slideTo === undefined) n._slideTo = notes.find((m) => m.str === n.str && m.start > n.start + 0.01 && m.start < n.start + n.dur + 1.5) || null;
+              to = n._slideTo;
+            }
+            ctx.beginPath();
+            ctx.moveTo(cx, yb - h + Math.min(h * 0.3, 14 * ui));
+            if (to) {
+              const hb = Math.max(16 * ui, yOf(to.start) - yOf(to.start + to.dur) - 2 * ui);
+              ctx.lineTo(xOf(geo, to.fret), yOf(to.start) - Math.min(hb * 0.3, 14 * ui));
+            } else {
+              const d = Math.max(cellOf(geo, n.fret).w * 0.9, 24 * ui) * (tk.slide === 'up' ? 1 : -1);
+              ctx.lineTo(cx + d, yb - h - 26 * ui);
+            }
+            ctx.stroke();
+          }
+          if (tk.slideIn) {
+            const d = Math.max(cellOf(geo, n.fret).w * 0.9, 24 * ui) * (tk.slideIn === 'up' ? -1 : 1);
+            ctx.beginPath();
+            ctx.moveTo(cx + d, yb + 22 * ui);
+            ctx.lineTo(cx, yb - Math.min(h * 0.3, 14 * ui));
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1;
+        }
+      }
+      ctx.lineCap = 'butt';
       for (const grp of groups.values()) {
         grp.sort((a, b) => a.str - b.str);
         const n0 = grp[0];
@@ -304,18 +385,27 @@
         const h = Math.max(16 * ui, yb - yt - 2 * ui);
         const target = step && grp.some((n) => step.notes.includes(n) && !n.hit);
         const hit = grp.every((n) => n.hit), missed = grp.some((n) => n.state === 'missed');
-        ctx.globalAlpha = hit && S.mode !== 'listen' ? 0.4 : 1;
-        roundRect(x, yb - h, w, h, Math.min(7 * ui, w / 3));
+        ctx.globalAlpha = (hit || missed) && S.mode !== 'listen' ? 0.4 : 1;
+        // a bent note bends: its upper half curves over toward the higher frets (further for a bigger bend)
+        const bent = grp.find((n) => n.tech && n.tech.bend);
+        const bendDx = bent ? Math.min(c.w * 0.9, 44 * ui) * Math.min(1, Math.max(0.4, bendSemis(bent.tech.bend) / 2)) : 0;
+        const shape = () => (bent ? bentPath(x, yb, w, h, bendDx, Math.min(7 * ui, w / 3)) : roundRect(x, yb - h, w, h, Math.min(7 * ui, w / 3)));
+        shape();
         ctx.save();
         ctx.clip();
         const sw = w / grp.length;
-        grp.forEach((n, k) => { ctx.fillStyle = missed ? 'rgba(255,92,92,0.6)' : strColor(n.str); ctx.fillRect(x + k * sw, yb - h, sw + 0.5, h); });
+        if (bent) { ctx.fillStyle = strColor(bent.str); ctx.fillRect(x, yb - h, w + bendDx + 1, h); }
+        else grp.forEach((n, k) => { ctx.fillStyle = strColor(n.str); ctx.fillRect(x + k * sw, yb - h, sw + 0.5, h); });
         ctx.restore();
-        roundRect(x, yb - h, w, h, Math.min(7 * ui, w / 3));
+        shape();
         ctx.lineWidth = (target ? 2 + pulse * 1.5 : 1) * ui;
         ctx.strokeStyle = target ? '#ffffff' : 'rgba(0,0,0,0.35)';
         ctx.stroke();
         ctx.globalAlpha = 1;
+        P.redOutline(ctx, P.noteRed(grp, nowMs), ui); // a wrong note, or a string of the chord not heard
+        // how it's played (from a Guitar Pro file): bends, slides, hammer-ons... in a tag just above the note
+        const tags = techTags(grp);
+        if (tags && yb - h > 14 * ui) tagList.push({ tags, cx: x + w / 2, top: yb - h, faded: hit && S.mode !== 'listen' });
         // the fret number at the bottom of the block (where it lands), the string names above when there's room
         if (h >= 15 * ui) {
           const fs = Math.min(17 * ui * txt, w * 0.62, h * 0.8);
@@ -331,6 +421,24 @@
             if (ctx.measureText(label).width < w - 4 * ui) ctx.fillText(label, x + w / 2, yb - 5 * ui - fs);
           }
         }
+      }
+      // how each note is played (from a Guitar Pro file): bends, slides, hammer-ons... in a tag just above it
+      ctx.font = `700 ${11 * ui * txt}px ${FONT}`;
+      for (const tg of tagList) {
+        const tw = ctx.measureText(tg.tags).width, px = 5 * ui, th = 16 * ui * txt;
+        const tx = Math.max(2, Math.min(W - tw - px * 2 - 2, tg.cx - tw / 2 - px)), ty = tg.top - th - 3 * ui;
+        ctx.globalAlpha = tg.faded ? 0.5 : 1;
+        roundRect(tx, ty, tw + px * 2, th, 5 * ui);
+        ctx.fillStyle = 'rgba(13,15,20,0.9)';
+        ctx.fill();
+        ctx.lineWidth = ui;
+        ctx.strokeStyle = 'rgba(255,212,138,0.5)';
+        ctx.stroke();
+        ctx.fillStyle = '#ffd48a';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tg.tags, tx + px, ty + th / 2 + 0.5 * ui);
+        ctx.globalAlpha = 1;
       }
       // chord names beside the falling chords
       if (S.opts.chords && S.chords) {
@@ -382,6 +490,18 @@
         }
       }
       if (near) for (const n of step.notes) if (!n.hit && n.str) marker(geo, n.str, n.fret, { fill: true, glow: 0.4 + pulse * 0.6, label: geo.capo ? n.fret - geo.capo : n.fret });
+      // a red ring where a string of the chord wasn't heard, or where the wanted note was when a wrong one was played
+      for (let i = Math.max(0, S.stepIdx - 3); i < Math.min(S.steps.length, S.stepIdx + 1); i++) {
+        for (const n of S.steps[i].notes) {
+          if (!n.str || !(n.wrongAt || n.missAt)) continue;
+          const red = P.noteRed([{ wrongAt: n.wrongAt, missAt: n.missAt }], nowMs);
+          if (red <= 0.02) continue;
+          const rad = Math.max(8 * ui, Math.min(17 * ui, (geo.boardBot - geo.boardTop) / geo.nS * 0.5, cellOf(geo, n.fret).w * 0.4)) + 3 * ui;
+          ctx.beginPath();
+          ctx.arc(xOf(geo, n.fret), geo.yOfStr(n.str), rad, 0, Math.PI * 2);
+          P.redOutline(ctx, red, ui);
+        }
+      }
     }
     // what was just heard or pressed
     for (const [midi, fx] of S.keyFx) {

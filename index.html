@@ -8,7 +8,8 @@
 </head>
 <body>
 <header class="toolbar">
-  <div class="tb-group tb-home">
+  <div class="tb-row tb-top">
+    <div class="tb-group tb-home">
     <div class="brand">
       <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">
         <rect x="2" y="2" width="20" height="20" rx="5" fill="#1d2a40"/>
@@ -22,24 +23,98 @@
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7"/><path d="M20 4v11"/><circle cx="18" cy="16" r="2"/></svg>
       <span>Library</span>
     </button>
-    <button id="theoryBtn" class="tb-btn icon" title="Music theory: your song, scales, chords, rhythm and practice">
+    <button id="theoryBtn" class="tb-btn" title="Music theory: your song, scales, chords, rhythm and practice">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
+      <span class="lbl">Theory</span>
     </button>
-    <button id="scoreBtn" class="tb-btn icon" title="The whole song on one page: the full tab or sheet music. Click anywhere on it to play from there">
+    <button id="scoreBtn" class="tb-btn" title="The whole song on one page: the full tab or sheet music. Click anywhere on it to play from there">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 10h8M8 13h8M8 17h5"/></svg>
+      <span class="lbl">Score</span>
     </button>
     <input id="fileInput" type="file" accept=".mxl,.musicxml,.xml,.mid,.midi,.txt,.cho,.chopro,.chordpro,.crd,.pro,.gp,.gp3,.gp4,.gp5,.gpx,.pdf,.png,.jpg,.jpeg" multiple hidden>
+    </div>
+    <span class="tb-sep"></span>
     <div id="instSeg" class="seg inst-seg" role="radiogroup" aria-label="Instrument">
       <button data-v="piano" role="radio" title="Piano: your piano songs and the keyboard">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v8M12 5v8M16 5v8M8 13v6M12 13v6M16 13v6"/></svg>Piano</button>
       <button data-v="guitar" role="radio" title="Guitar: your guitar songs and the fretboard">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 10l6-6M18 2l4 4"/><path d="M14.5 9.5a4 4 0 0 0-5.2-.3L8 10.3a3.2 3.2 0 0 0-3.9 1.1 3.5 3.5 0 0 0 .6 4.6l3.3 3.3a3.5 3.5 0 0 0 4.6.6 3.2 3.2 0 0 0 1.1-3.9l1.1-1.3a4 4 0 0 0-.3-5.2z"/><circle cx="10" cy="14" r="1.2"/></svg>Guitar</button>
     </div>
+    <div class="spacer"></div>
+    <span id="midiStatus" class="status"></span>
+    <div class="tb-group tb-audio">
+    <button id="gtrBtn" class="tb-btn gtr-btn" hidden title="Guitar setup: tuning, capo, the tuner, plugging in and hearing yourself">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v6a4 4 0 0 0 8 0V3"/><path d="M12 13v8"/></svg>
+        <span class="lbl">Guitar setup</span>
+      </button>
+    <div id="inputBox" class="input-box">
+      <button id="micBtn" class="mic-pill" title="Turn listening on or off">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      <span id="micLbl">Mic off</span>
+      <span id="micMeter" class="meter" title="Microphone level"><span></span></span>
+    </button>
+      <button id="inputBtn" class="input-caret" title="Choose what Karambit listens to: a microphone, an audio interface or a USB guitar cable" aria-label="Choose what to listen to" aria-haspopup="true" aria-expanded="false">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div id="inputPop" class="input-pop" hidden>
+        <div class="ip-card" role="dialog" aria-label="Listen to">
+          <div class="ip-h">Listen to</div>
+          <select id="ipDevice" class="part-sel" aria-label="Input device"></select>
+          <div id="ipChan" class="seg" aria-label="Which input of the device"><button data-v="both">Both inputs</button><button data-v="1">Input 1</button><button data-v="2">Input 2</button></div>
+          <div class="ip-meters"><span>Input 1</span><span class="gp-meter"><i id="ipMeter1"></i></span><span>Input 2</span><span class="gp-meter"><i id="ipMeter2"></i></span></div>
+          <label class="ip-slider" title="Higher if it misses notes you played; lower if it hears notes you didn't play"><span>Sensitivity</span><input type="range" id="ipSens" min="1" max="10" step="1"><output id="ipSensOut"></output></label>
+          <label class="ip-slider" title="How far out of tune a note can be and still count. Higher if a guitar or piano that's a little out of tune keeps missing"><span>Tuning leeway</span><input type="range" id="ipLeeway" min="15" max="50" step="5"><output id="ipLeewayOut"></output></label>
+          <p id="ipHint" class="ip-hint"></p>
+          <button id="ipGtrSetup" class="ip-link gtr-only">Tuning, tuner and hearing yourself…</button>
+        </div>
+      </div>
+    </div>
+    <div id="volBox" class="vol" data-level="2">
+    <button id="volBtn" class="tb-btn icon" title="Volume (click to mute)">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path class="w1" d="M15.5 9.5a3.5 3.5 0 0 1 0 5"/><path class="w2" d="M18.5 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="m16 9.5 5 5m0-5-5 5"/></svg>
+    </button>
+    <div class="vol-pop">
+      <div class="vol-card">
+        <input id="volume" type="range" min="0" max="100" step="1" value="100" aria-label="Volume">
+        <output id="volOut">100%</output>
+      </div>
+    </div>
+  </div>
+    <div id="bandBox" class="band-box" hidden>
+      <button id="bandBtn" class="tb-btn band-btn" title="The band: the song's other instruments" aria-haspopup="true" aria-expanded="false">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
+        <span class="lbl">Band</span>
+        <svg class="caret" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div id="bandPop" class="input-pop band-pop" hidden>
+        <div id="bandCard" class="ip-card" role="dialog" aria-label="Band">
+          <div class="band-top">
+            <div><div class="ip-h">Band</div><div class="band-sub">The song's own instruments, playing along</div></div>
+            <button id="bandOn" class="switch" role="switch" aria-checked="false" aria-label="Band on or off"><i></i></button>
+          </div>
+          <label class="ip-slider band-vol"><span>Volume</span><input type="range" id="bandVol" min="0" max="100" step="1" value="70"><output id="bandVolOut">70%</output></label>
+          <div class="band-h">Tracks</div>
+          <div id="bandTracks" class="band-tracks"></div>
+          <p id="bandMsg" class="ip-hint" hidden></p>
+        </div>
+      </div>
+    </div>
+    </div>
+    <span class="tb-sep"></span>
+    <div class="tb-group tb-out">
+    <button id="videoBtn" class="tb-btn" title="Export this song as a video">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>
+      <span class="lbl">Video</span>
+    </button>
+    <button id="settingsBtn" class="tb-btn" title="Settings">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>
+      <span class="lbl">Settings</span>
+    </button>
+    </div>
   </div>
 
-  <span class="tb-sep"></span>
-
-  <div class="tb-group">
+  <div class="tb-row tb-practice">
+    <div class="tb-group tb-transport">
     <button id="restartBtn" class="tb-btn icon" title="Start over (R)">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.4"/><path d="M3 4v5h5"/></svg>
     </button>
@@ -48,43 +123,37 @@
       <svg class="i-pause" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.5" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4.5" height="14" rx="1.2" fill="currentColor"/></svg>
       <span id="playLbl">Play</span>
     </button>
-  </div>
-
-  <div id="modeSeg" class="seg" role="radiogroup" aria-label="Mode">
+    </div>
+    <div id="modeSeg" class="seg" role="radiogroup" aria-label="Mode">
     <button data-v="wait" class="on" role="radio" title="The song waits for you to play the right keys">Wait for me</button>
     <button data-v="flow" role="radio" title="The song keeps going: play along in time">Play along</button>
     <button data-v="listen" role="radio" title="Just listen to how the song goes">Listen</button>
   </div>
-
-  <div id="handsSeg" class="seg hands" role="radiogroup" aria-label="Hands">
+    <span class="tb-sep"></span>
+    <div class="tb-group tb-inst">
+    <div id="handsSeg" class="seg hands" role="radiogroup" aria-label="Hands">
     <button data-v="both" class="on" role="radio" title="Practise both hands">Both</button>
     <button data-v="R" role="radio" title="Practise the right hand (blue)"><i class="dot r"></i>Right</button>
     <button data-v="L" role="radio" title="Practise the left hand (orange)"><i class="dot l"></i>Left</button>
   </div>
-
-  <div id="gViewSeg" class="seg" role="radiogroup" aria-label="Guitar view" hidden>
+    <div id="gViewSeg" class="seg" role="radiogroup" aria-label="Guitar view" hidden>
     <button data-v="notes" role="radio" title="Notes fall onto the fretboard: play them where they land">Notes</button>
     <button data-v="chords" role="radio" title="The song's chords: chord boxes, the strum pattern and the shape on the neck">Chords</button>
   </div>
-  <select id="partSel" class="part-sel" hidden title="Which part of the song to play: the file has several (lead, rhythm, bass...)" aria-label="Part"></select>
-
-  <label class="speed" title="Practice speed. Double-click to go back to 100%">
+    <select id="partSel" class="part-sel" hidden title="Which part of the song to play: the file has several (lead, rhythm, bass...)" aria-label="Part"></select>
+    <button id="fitBtn" class="tb-btn tool" title="Fit the keyboard to this song (its lowest to highest note, plus 3 keys either side). Click again for all 88 keys">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h5M5.5 9.5 8 12l-2.5 2.5M21 12h-5M18.5 9.5 16 12l2.5 2.5"/><path d="M12 5v14"/></svg>
+      <span class="lbl" id="fitLbl">Fit keys</span>
+    </button>
+    
+    </div>
+    <span class="tb-sep"></span>
+    <div class="tb-group tools">
+    <label class="speed" title="Practice speed. Double-click to go back to 100%">
     <span>Speed</span>
     <input id="tempo" type="range" min="25" max="150" step="5" value="100">
     <output id="tempoOut">100%</output>
   </label>
-
-  <span class="tb-sep"></span>
-
-  <div class="tb-group tools">
-    <button id="gtrBtn" class="tb-btn tool gtr-btn" hidden title="Guitar setup: tuning, capo, plugging in, hearing yourself and the tuner">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4v16M10 4v16M15 4v16M20 4v16"/><path d="M3 9h19M3 15h19"/></svg>
-      <span class="lbl" id="gtrLbl">Standard</span>
-    </button>
-    <button id="fitBtn" class="tb-btn tool" title="Fit the keyboard to this song (its lowest to highest note, plus 3 keys either side). Click again for all 88 keys">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h5M5.5 9.5 8 12l-2.5 2.5M21 12h-5M18.5 9.5 16 12l2.5 2.5"/><path d="M12 5v14"/></svg>
-      <span class="lbl">Fit</span>
-    </button>
     <button id="loopBtn" class="tb-btn tool" title="Practise one part on repeat: press at the start of the part, then at its end">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/></svg>
       <span class="lbl" id="loopLbl">Loop</span>
@@ -97,33 +166,8 @@
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
       <span class="lbl">Back</span>
     </button>
-  </div>
-
-  <div class="spacer"></div>
-
-  <span id="midiStatus" class="status"></span>
-  <div id="volBox" class="vol" data-level="2">
-    <button id="volBtn" class="tb-btn icon" title="Volume (click to mute)">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path class="w1" d="M15.5 9.5a3.5 3.5 0 0 1 0 5"/><path class="w2" d="M18.5 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="m16 9.5 5 5m0-5-5 5"/></svg>
-    </button>
-    <div class="vol-pop">
-      <div class="vol-card">
-        <input id="volume" type="range" min="0" max="100" step="1" value="100" aria-label="Volume">
-        <output id="volOut">100%</output>
-      </div>
     </div>
   </div>
-  <button id="micBtn" class="mic-pill" title="Listen to your piano with the microphone">
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-    <span id="micLbl">Mic off</span>
-    <span id="micMeter" class="meter" title="Microphone level"><span></span></span>
-  </button>
-  <button id="videoBtn" class="tb-btn icon" title="Export this song as a video">
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>
-  </button>
-  <button id="settingsBtn" class="tb-btn icon" title="Settings">
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>
-  </button>
 </header>
 
 <div id="progress" class="progress" title="Click to jump. Click a marker to go to it, right-click it to remove it.">
@@ -135,7 +179,7 @@
   <div id="scrubTip" class="scrub-tip" hidden></div>
 </div>
 
-<section id="sheetWrap" class="sheet-wrap">
+<section id="sheetWrap" class="sheet-wrap" title="Drag sideways to move through the song">
   <div id="sheet" class="sheet"></div>
   <canvas id="tabStrip" class="tab-strip" hidden></canvas>
   <div id="atStrip" class="at-strip" hidden></div>
@@ -187,8 +231,11 @@
   <label><input type="checkbox" id="optLyrics" checked> Show lyrics (when the song has them)</label>
   <label><input type="checkbox" id="optGlow" checked> Glow on the keys being played</label>
   <label><input type="checkbox" id="optSheet" checked> Show sheet music</label>
-  <label class="slider">Microphone sensitivity
+  <label class="slider">Microphone sensitivity <small class="hint">(higher if it misses notes you played)</small>
     <input type="range" id="optSens" min="1" max="10" step="1" value="5">
+  </label>
+  <label class="slider">Tuning leeway <small class="hint">(higher if notes a little out of tune don't count)</small>
+    <input type="range" id="optLeeway" min="15" max="50" step="5" value="40">
   </label>
   <button id="calibBtn">Calibrate microphone</button>
   <p id="calibNote" class="hint"></p>
@@ -436,6 +483,8 @@
 <script src="js/score-view.js"></script>
 <script src="js/app.js"></script>
 <script src="js/guitar-panel.js"></script>
+<script src="js/input-menu.js"></script>
+<script src="js/band.js"></script>
 <script src="js/lyrics-editor.js"></script>
 <script src="js/theory.js"></script>
 <script src="js/theory-song.js"></script>

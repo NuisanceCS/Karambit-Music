@@ -20,7 +20,7 @@
     stats: { hits: 0, wrong: 0, missed: 0 },
     markers: [],       // saved spots to jump back to (song seconds)
     chords: [],        // chord changes in the song, for the labels next to falling notes
-    opts: { names: true, chords: true, other: false, mySound: true, octave: false, fit: false, sheet: true, sens: 5, sound: 'grand', lyrics: true, volume: 100, muted: false, sheetScale: 1, sheetMin: false, libSort: 'added', numerals: true, glow: true,
+    opts: { names: true, chords: true, other: false, mySound: true, octave: false, fit: false, sheet: true, sens: 5, leeway: 40, bandOn: true, bandVol: 70, sound: 'grand', lyrics: true, volume: 100, muted: false, sheetScale: 1, sheetMin: false, libSort: 'added', numerals: true, glow: true,
       // guitar: which instrument is out, its tuning, frets shown, sound, view, input and monitoring
       instrument: 'piano', gTuning: null, gFrets: 22, gSound: 'acoustic', gView: 'notes', gPatterns: {}, gLatency: 0,
       micDevice: '', micChannel: 'both', gMonitor: false, gTone: 'clean', gMonVol: 70 },
@@ -35,6 +35,7 @@
 
   // ------------------------------------------------------------ settings persistence
   try { Object.assign(S.opts, JSON.parse(localStorage.getItem('keyfall.opts') || '{}')); } catch (e) {}
+  if ((S.opts.optsV || 0) < 2) { S.opts.chords = true; S.opts.optsV = 2; } // chord names are on unless turned off since
   S.opts.fit = false; // every song starts with the full keyboard
   S.instrument = S.opts.instrument === 'guitar' ? 'guitar' : 'piano';
   if (!localStorage.getItem('keyfall.soundChosen')) S.opts.sound = 'grand'; // the recorded grand is the default until someone picks a sound
@@ -203,26 +204,42 @@
     $('gViewSeg').hidden = !gtr;
     $('gtrBtn').hidden = !gtr;
     fillParts();
-    $('micBtn').title = gtr ? 'Listen to your guitar: a microphone, or the guitar plugged in (set it up with the Guitar button)' : 'Listen to your piano with the microphone';
+    if (!P.Input.mic.on) $('micBtn').title = gtr ? 'Listen to your guitar (choose the input with the arrow)' : 'Listen to your piano (choose the microphone with the arrow)';
+    $('fitLbl').textContent = gtr ? 'Fit frets' : 'Fit keys';
     $('fitBtn').title = gtr ? 'Show only the frets this song uses. Click again for the whole neck' : 'Fit the keyboard to this song (its lowest to highest note, plus 3 keys either side). Click again for all 88 keys';
     $('optNamesLbl').textContent = gtr ? 'Show string names on the notes' : 'Show note names';
     $('optOtherRow').hidden = gtr;
     if (gtr && S.gtr) {
       for (const b of $('gViewSeg').children) { b.classList.toggle('on', b.dataset.v === S.gtr.view); b.setAttribute('aria-checked', b.dataset.v === S.gtr.view); }
       const name = P.Guitar.tuningName(S.gtr.tuning);
-      $('gtrLbl').textContent = (name === 'Custom' ? P.Guitar.tuningLetters(S.gtr.tuning) : name) + (S.gtr.capo ? ' · capo ' + S.gtr.capo : '');
-    } else if (gtr) $('gtrLbl').textContent = 'Guitar';
+      $('gtrBtn').title = 'Guitar setup (now ' + (name === 'Custom' ? P.Guitar.tuningLetters(S.gtr.tuning) : name) + (S.gtr.capo ? ', capo ' + S.gtr.capo : '') + '): tuning, capo, the tuner, plugging in and hearing yourself';
+    } else if (gtr) {
+      const t = S.opts.gTuning || P.Guitar.TUNINGS[0].notes, name = P.Guitar.tuningName(t);
+      $('gtrBtn').title = 'Guitar setup (now ' + (name === 'Custom' ? P.Guitar.tuningLetters(t) : name) + '): tuning, capo, the tuner, plugging in and hearing yourself';
+    }
     if (P.GuitarPanel) P.GuitarPanel.refresh();
   }
 
   // The part menu: a Guitar Pro file holds several parts (lead, rhythm, bass...); play any of them
+  // The parts to offer: on the guitar its guitar and bass parts; on the piano every part (keys, vocals, and the
+  // guitars too, to play them on the keys). The open part is always offered.
+  function partList() {
+    const gp = S.baseSong && S.baseSong.gp;
+    if (!gp) return [];
+    const gtr = S.instrument === 'guitar';
+    return gp.parts.filter((p) => !gtr || p.stringed !== false || p.index === gp.part).map((p) => ({
+      index: p.index,
+      label: p.name + (p.bass ? ' (bass)' : !gtr && p.stringed !== false ? ' (guitar)' : gtr && p.stringed === false ? ' (no tab)' : ''),
+    }));
+  }
   function fillParts() {
     const sel = $('partSel');
-    const gp = S.instrument === 'guitar' && S.baseSong && S.baseSong.gp;
-    sel.hidden = !(gp && gp.parts.length > 1);
-    if (sel.hidden) return;
-    sel.innerHTML = gp.parts.map((p) => `<option value="${p.index}">${esc(p.name)}${p.bass ? ' (bass)' : ''}</option>`).join('');
-    sel.value = String(gp.part);
+    const list = partList();
+    sel.hidden = list.length < 2;
+    if (!sel.hidden) {
+      sel.innerHTML = list.map((p) => `<option value="${p.index}">${esc(p.label)}</option>`).join('');
+      sel.value = String(S.baseSong.gp.part);
+    }
     if (P.ScorePage) P.ScorePage.fillParts();
   }
   async function setPart(index) {
@@ -231,7 +248,7 @@
     const song = P.GuitarPro.read(b.source.bytes, +index);
     const t = S.time, key = S.songKey;
     if (/^lib:/.test(key)) P.Library.setTrack(key.slice(4), +index).catch((e) => console.error(e));
-    try { await loadSong(song, $('songTitle').textContent, key, 'guitar'); } catch (err) { showToast(esc(err.message), 6000); return; }
+    try { await loadSong(song, $('songTitle').textContent, key, S.instrument); } catch (err) { showToast(esc(err.message), 6000); return; }
     seekTo(Math.min(t, S.song.duration));
     showToast('Now playing the ' + esc(b.gp.parts.find((p) => p.index === +index).name) + ' part.', 2500);
   }
@@ -241,12 +258,14 @@
     await P.Input.enableMic({ deviceId: S.opts.micDevice, channel: S.opts.micChannel });
     $('micLbl').textContent = 'Listening';
     $('micBtn').classList.add('on');
+    if (P.InputMenu) P.InputMenu.label(); // say which input it's listening to
     applyMonitor();
   }
   function stopMic() {
     P.Input.disableMic();
     $('micLbl').textContent = 'Mic off';
     $('micBtn').classList.remove('on');
+    $('micBtn').title = S.instrument === 'guitar' ? 'Listen to your guitar (choose the input with the arrow)' : 'Listen to your piano (choose the microphone with the arrow)';
     $('micMeter').firstElementChild.style.width = '0';
   }
   // Hearing a plugged-in guitar through Karambit (guitar only, when chosen)
@@ -452,11 +471,70 @@
     let i = 0;
     while (i < notes.length && notes[i].start < t) i++;
     S.audioCursor = i;
-    for (const n of notes) { n.hit = n.start < t - 1e-6; n.state = null; n.heard = false; }
+    for (const n of notes) { n.hit = n.start < t - 1e-6; n.state = null; n.heard = false; n.wrongAt = n.missAt = 0; }
     S.stepIdx = 0;
     while (S.stepIdx < S.steps.length && S.steps[S.stepIdx].time < t - 1e-6) S.stepIdx++;
     S.waiting = false;
     S.finished = false;
+  }
+
+  // ------------------------------------------------------------ dragging the sheet music or tab sideways moves through the song
+  // Where song time t sits along the strip shown (in screen pixels; only differences matter)
+  function stripX(t) {
+    if (S.instrument === 'guitar') {
+      if (!$('atStrip').hidden && P.AtStrip.ready) { const x = P.AtStrip.xAt(S, t); return x == null ? null : x * sheetScaleNow(); }
+      return $('tabStrip').hidden ? null : t * 150 * sheetScaleNow();
+    }
+    const x = P.Sheet.ready ? P.Sheet.scrollAt(Math.max(t, firstNoteTime())) : null;
+    return x == null ? null : x * P.Sheet.scale;
+  }
+  function wireStripDrag() {
+    const wrap = $('sheetWrap');
+    let drag = null;
+    wrap.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !S.song || (P.LyricsEditor && P.LyricsEditor.open)) return;
+      const x = stripX(S.time);
+      if (x == null) return;
+      drag = { id: e.pointerId, x: e.clientX, X: x, t: S.time, moved: false, wasPlaying: S.playing };
+    });
+    wrap.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x;
+      if (!drag.moved) {
+        if (Math.abs(dx) < 5) return; // a click, so far
+        drag.moved = true;
+        try { wrap.setPointerCapture(e.pointerId); } catch (err) {}
+        wrap.classList.add('scrubbing');
+        if (S.playing) togglePlay(); // hold still while dragging
+      }
+      // like sliding the paper: drag left to go forward. Walk from where we are to the time under the new spot
+      // (walking, not jumping, so repeats are passed through in the order they're played)
+      const target = drag.X - dx;
+      let t = drag.t;
+      const dir = target > stripX(t) ? 1 : -1;
+      for (let k = 0; k < 6000; k++) {
+        const nt = t + 0.02 * dir;
+        if (nt < 0 || nt > S.song.duration) break;
+        const nx = stripX(nt);
+        if (nx == null || (nx - target) * dir > 0) break;
+        t = nt;
+      }
+      // walk on from here next time, keeping whatever distance wasn't covered yet (a bar line, a gap)
+      drag.t = t;
+      drag.X = stripX(t);
+      drag.x = e.clientX + (target - drag.X);
+      seekTo(t);
+    });
+    const end = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const d = drag;
+      drag = null;
+      if (!d.moved) return;
+      wrap.classList.remove('scrubbing');
+      if (d.wasPlaying && !S.playing) togglePlay();
+    };
+    wrap.addEventListener('pointerup', end);
+    wrap.addEventListener('pointercancel', end);
   }
 
   function firstNoteTime() { return S.song.notes.length ? S.song.notes[0].start : 0; }
@@ -484,7 +562,8 @@
       // on the guitar a strummed chord counts once most of its strings are heard (the mic rarely hears every one)
       const need = S.instrument === 'guitar' ? chordNeed(step.notes.length) : step.notes.length;
       if (step.notes.filter((n) => n.hit).length >= need) {
-        for (const n of step.notes) n.hit = true;
+        const now = performance.now();
+        for (const n of step.notes) { if (!n.hit) n.missAt = now; n.hit = true; } // strings of the chord not heard flash red
         S.stepIdx++;
         S.waiting = false;
       }
@@ -513,7 +592,10 @@
     S.stats.hits++;
     if (S.instrument === 'guitar') {
       const st = S.steps.find((x) => x.notes.includes(best));
-      if (st && st.notes.filter((n) => n.hit).length >= chordNeed(st.notes.length)) for (const n of st.notes) n.hit = true;
+      if (st && st.notes.filter((n) => n.hit).length >= chordNeed(st.notes.length)) {
+        const now = performance.now();
+        for (const n of st.notes) { if (!n.hit) n.missAt = now; n.hit = true; }
+      }
     }
     return true;
   }
@@ -573,10 +655,24 @@
     const wantedBefore = S.currentStep;
     const good = judge(midi);
     logEvent(midi, source, good ? (S.currentStep !== wantedBefore ? 'right, moved on' : 'right') : 'wrong');
-    if (!good) S.stats.wrong++;
+    if (!good) { S.stats.wrong++; markWrong(); }
     if (good) octaveMisses = [];
     else if (source === 'mic' || source === 'mic-any') noteOctaveMiss(midi);
     showKey(midi, good ? 'good' : 'bad', source);
+  }
+
+  // A wrong note: the notes that were wanted glow red for a moment
+  function markWrong() {
+    const now = performance.now();
+    if (S.mode === 'wait') {
+      const st = S.currentStep;
+      if (st && (st.time - S.time) / S.tempo <= EARLY) for (const n of st.notes) if (!n.hit) n.wrongAt = now;
+      return;
+    }
+    const win = FLOW_WIN * S.tempo;
+    for (let i = S.stepIdx; i < S.steps.length && S.steps[i].time <= S.time + win; i++) {
+      for (const n of S.steps[i].notes) if (!n.hit && Math.abs(n.start - S.time) <= win) n.wrongAt = now;
+    }
   }
 
   function onNoteOff(midi, source) {
@@ -636,18 +732,20 @@
     // The guitar's chords view strums each chord in its pattern instead of holding it.
     const strumming = S.instrument === 'guitar' && S.gtr && S.gtr.view === 'chords' && S.song.chordList;
     const notes = S.song.notes;
+    const band = !!(P.Band && P.Band.active);
     while (S.audioCursor < notes.length && notes[S.audioCursor].start < next) {
       const n = notes[S.audioCursor++];
-      if (!strumming && (S.mode === 'listen' || (!S.isActive(n) && S.opts.other))) P.Synth.play(n.midi, n.dur / S.tempo, n.vel);
+      // (in Listen, a Guitar Pro file's band plays your part itself)
+      if (!strumming && (S.mode === 'listen' ? !band : !S.isActive(n) && S.opts.other)) P.Synth.play(n.midi, n.dur / S.tempo, n.vel);
       if (S.mode === 'listen') n.hit = true;
     }
-    if (strumming && S.mode === 'listen') strumBetween(S.time, next);
+    if (strumming && S.mode === 'listen' && !band) strumBetween(S.time, next);
     S.time = next;
 
     if (S.mode === 'flow') {
       const win = FLOW_WIN * S.tempo;
       while (S.stepIdx < S.steps.length && S.steps[S.stepIdx].time < S.time - win) {
-        for (const n of S.steps[S.stepIdx].notes) if (!n.hit) { n.state = 'missed'; S.stats.missed++; }
+        for (const n of S.steps[S.stepIdx].notes) if (!n.hit) { n.state = 'missed'; n.missAt = performance.now(); S.stats.missed++; }
         S.stepIdx++;
       }
     }
@@ -1259,7 +1357,7 @@
     add('Lowest / highest', P.noteName(lo) + ' to ' + P.noteName(hi));
     if (i.parts && i.parts.length) add('Instruments', i.parts.join(', '));
     add('Copyright', i.rights);
-    add('File type', song.autoSheet ? 'MIDI (sheet music written from its notes)' : song.xml ? 'Sheet music (MusicXML)' : 'MIDI');
+    add('File type', song.source && song.source.kind === 'gp' ? 'Guitar Pro' + (S.instrument === 'piano' && song.xml ? ' (sheet music written from its notes)' : '') : song.autoSheet ? 'MIDI (sheet music written from its notes)' : song.xml ? 'Sheet music (MusicXML)' : 'MIDI');
     const box = $('infoPanel');
     box.innerHTML = `<h3>About this song</h3><dl>${rows.join('')}</dl><button id="infoClose">Close</button>`;
     $('infoClose').onclick = () => (box.hidden = true);
@@ -1575,6 +1673,7 @@
       seekTo(((e.clientX - r.left) / r.width) * S.song.duration - S.tempo);
     };
 
+    if (P.InputMenu) P.InputMenu.wire();
     $('micBtn').onclick = async () => {
       if (P.Input.mic.on) { stopMic(); return; }
       try {
@@ -1614,6 +1713,7 @@
     $('fitBtn').onclick = () => { S.opts.fit = !S.opts.fit; saveOpts(); computeRange(); $('fitBtn').blur(); };
     bind('optSheet', 'sheet', loadSheet);
     bind('optSens', 'sens');
+    bind('optLeeway', 'leeway');
     wireSound();
     wireVolume();
     wireSheetBar();
@@ -1724,6 +1824,7 @@
   P.Renderer.init($('stage'));
   P.TabStrip.attach($('tabStrip'));
   wire();
+  wireStripDrag();
   applyInstrumentUI();
   computeRange();
   updateButtons();
@@ -1734,6 +1835,7 @@
   setInterval(() => {
     if (!P.Input.mic.on) return;
     if (P.Input.mic.onsetAt !== lastOnset) { lastOnset = P.Input.mic.onsetAt; if (lastOnset > 0 && S.playing) noteStrum(); }
+    P.Input.mic.leeway = S.opts.leeway || 40;
     P.Input.mic.threshold = 28 - S.opts.sens * 2; // sensitivity 1..10 -> 26..8 dB above the room's noise (18 by default)
     const practice = P.Theory && P.Theory.micTargets(); // the theory page's note-reading practice
     if (practice) P.Input.pollMic(practice, performance.now() / 1000, { lo: 36, hi: 96 });
@@ -1741,7 +1843,7 @@
   }, 25);
   showLibrary(true);
   P.app = { loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, setSheetMin, sizeSheet, state: S, saveOpts,
-    chordNeed, setGuitar, setInstrument, startMic, stopMic, applyMonitor, esc, setPart };
+    chordNeed, setGuitar, setInstrument, partList, startMic, stopMic, applyMonitor, esc, setPart };
   if (P.LyricsEditor) P.LyricsEditor.wire();
   else window.addEventListener('DOMContentLoaded', () => P.LyricsEditor && P.LyricsEditor.wire());
   window.addEventListener('DOMContentLoaded', () => P.Theory && P.Theory.wire());
