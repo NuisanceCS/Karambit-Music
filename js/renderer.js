@@ -19,6 +19,13 @@
   let lyricsOk = true; // video frames can turn the lyrics bar off
   let ui = 1;       // size of lines and text: 1 on screen, bigger for video frames
   let txt = 1;      // extra boost for note names, so they read well in a video
+  // Glow on keys being played: each key's glow fades in and out smoothly. { level 0-1, color } by midi number
+  // (the app's own screen and video frames keep separate ones)
+  const glows = { screen: { map: new Map(), last: 0 }, video: { map: new Map(), last: 0 } };
+  const rgba = (hex, a) => {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+  };
 
   function resize() {
     dpr = window.devicePixelRatio || 1;
@@ -263,7 +270,12 @@
             const span = spanOf(c.midis, keys);
             if (!span) continue;
             const y = yOf(c.time);
-            const tw = ctx.measureText(c.chord.symbol).width;
+            const num = S.opts.numerals && c.numeral ? c.numeral : '';
+            const sw = ctx.measureText(c.chord.symbol).width;
+            ctx.font = `600 ${10.5 * ui * txt}px Georgia, "Times New Roman", serif`;
+            const nw = num ? ctx.measureText(num).width + 6 * cs : 0;
+            ctx.font = `600 ${12 * ui * txt}px ${FONT}`;
+            const tw = sw + nw;
             const roomLeft = span[0] - tw - 10 * cs > 4, roomRight = span[1] + tw + 10 * cs < W - 4;
             const left = c.side === 'right' ? !roomRight : roomLeft;
             const tx = left ? span[0] - 6 * cs : span[1] + 6 * cs;
@@ -271,7 +283,15 @@
             ctx.fillStyle = 'rgba(18,20,27,0.8)';
             ctx.fillRect(left ? tx - tw - 4 * cs : tx - 4 * cs, y - 18 * cs, tw + 8 * cs, 17 * cs);
             ctx.fillStyle = '#e8eaf0';
-            ctx.fillText(c.chord.symbol, tx, y - 3 * cs);
+            const x0 = left ? tx - tw : tx; // left edge of the text
+            ctx.textAlign = 'left';
+            ctx.fillText(c.chord.symbol, x0, y - 3 * cs);
+            if (num) {
+              ctx.font = `600 ${10.5 * ui * txt}px Georgia, "Times New Roman", serif`;
+              ctx.fillStyle = '#ffc08f';
+              ctx.fillText(num, x0 + sw + 6 * cs, y - 3.5 * cs);
+              ctx.font = `600 ${12 * ui * txt}px ${FONT}`;
+            }
           }
         }
         // "Fin." falls in just after the last note, like the end of a printed score
@@ -351,6 +371,56 @@
             ctx.textBaseline = 'bottom';
             ctx.fillText(label, k.x + k.w / 2, kbTop + h - 4 * ui);
           }
+        }
+      }
+
+      // Glow: a soft light rising off every key being played, and a bloom where it meets the hit line
+      if (S.opts.glow !== false) {
+        const g = glows[inVideo ? 'video' : 'screen'];
+        let dt = (nowMs - g.last) / 1000;
+        if (!(dt >= 0 && dt < 0.5)) dt = 0.016;
+        g.last = nowMs;
+        const lit = new Map();
+        for (let m = geo.lo; m <= geo.hi; m++) {
+          const fx = S.keyFx.get(m);
+          const held = S.held.get(m);
+          const c = fx && fx.until > nowMs ? COLORS[fx.kind] : held !== undefined ? COLORS[held] : sounding.has(m) ? COLORS[sounding.get(m)] : null;
+          if (c) lit.set(m, c);
+        }
+        for (const [m, c] of lit) {
+          const cur = g.map.get(m);
+          g.map.set(m, { level: Math.min(1, (cur ? cur.level : 0) + dt / 0.05), color: c }); // quick to light up
+        }
+        for (const [m, v] of g.map) {
+          if (lit.has(m)) continue;
+          v.level *= Math.exp(-dt / 0.16); // slower to fade
+          if (v.level < 0.02) g.map.delete(m);
+        }
+        if (g.map.size) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          for (const [m, v] of g.map) {
+            const k = keys[m];
+            if (!k) continue;
+            const cx = k.x + k.w / 2, a = v.level;
+            // a column of light fading upward
+            const rise = Math.min(90 * ui, kbTop * 0.25);
+            const col = ctx.createLinearGradient(0, kbTop, 0, kbTop - rise);
+            col.addColorStop(0, rgba(v.color, 0.32 * a));
+            col.addColorStop(1, rgba(v.color, 0));
+            const cw = k.w * 1.1;
+            ctx.fillStyle = col;
+            ctx.fillRect(cx - cw / 2, kbTop - rise, cw, rise);
+            // a bloom on the hit line, spilling a little onto the key
+            const r = Math.max(k.w * 1.6, 18 * ui);
+            const bloom = ctx.createRadialGradient(cx, kbTop, 0, cx, kbTop, r);
+            bloom.addColorStop(0, rgba(v.color, 0.45 * a));
+            bloom.addColorStop(0.4, rgba(v.color, 0.16 * a));
+            bloom.addColorStop(1, rgba(v.color, 0));
+            ctx.fillStyle = bloom;
+            ctx.fillRect(cx - r, kbTop - r, r * 2, r * 2);
+          }
+          ctx.restore();
         }
       }
 

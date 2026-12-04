@@ -9,6 +9,11 @@ A piano practice app for Windows and Mac (also runs in a browser). Open sheet mu
 - The top bar shows the song's current tempo, key and time signature, the progress bar has a timer, and **Marker** (M) / **Back** (B) let you return to a tricky spot.
 - Songs with lyrics (most MusicXML from MuseScore, some MIDI files) show them karaoke-style in a bar under the keyboard.
 - The **Edit lyrics** button (bottom left) lets you add, change or remove the words of an imported song by clicking notes in the sheet music (or rests, for words sung over silence: the rests are split to fit them), and give words their own colours. Edits are saved with the song and show in the sheet, the lyrics bar and exported videos.
+- The **♫ button** (top left) opens a music theory page. Click anything on it to hear it.
+  - **This song**: the open song's key, every chord it uses numbered in that key (I, IV, V, vi…), and the chord patterns it repeats. The numbers also show beside the chord names on the falling notes (Settings to turn off).
+  - **Learn**: scales & keys, modes and other scales (pentatonic, blues…), all chords, inversions and left-hand patterns, the circle of fifths, intervals, rhythm, and a searchable glossary of markings and symbols.
+  - **Practice**: note reading (play the note shown, through the mic, a MIDI keyboard or the computer keys), ear training (intervals and chords), and a rhythm tap-along that scores your timing.
+- **Folders** in the library keep songs together (New folder, then a song's **Move** button, or drag songs onto a folder). Folders and the songs in them are always in A–Z order.
 - MIDI files have no score of their own, so Keyfall writes one from the notes (rests, ties, triplets, key changes, rolled chords and tremolos). MIDI exported from notation software comes out cleanest.
 - The camera button exports the song as an MP4 video (720p to 4K, 24 to 60 fps) with a 2-second title intro, the sheet music, the falling notes and the lyrics. It's saved to your Downloads folder.
 - **Settings → Sound** picks the piano sound: a recorded grand piano (the default), a modelled piano, soft felt piano, electric piano, music box, organ, or the original simple sound.

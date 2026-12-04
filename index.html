@@ -8,7 +8,7 @@
 </head>
 <body>
 <header class="toolbar">
-  <div class="tb-group">
+  <div class="tb-group tb-home">
     <div class="brand">
       <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">
         <rect x="2" y="2" width="20" height="20" rx="5" fill="#1d2a40"/>
@@ -21,6 +21,9 @@
     <button id="libraryBtn" class="tb-btn" title="Your songs">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7"/><path d="M20 4v11"/><circle cx="18" cy="16" r="2"/></svg>
       <span>Library</span>
+    </button>
+    <button id="theoryBtn" class="tb-btn icon" title="Music theory: your song, scales, chords, rhythm and practice">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
     </button>
     <input id="fileInput" type="file" accept=".mxl,.musicxml,.xml,.mid,.midi,.pdf,.png,.jpg,.jpeg" multiple hidden>
   </div>
@@ -80,6 +83,17 @@
   <div class="spacer"></div>
 
   <span id="midiStatus" class="status"></span>
+  <div id="volBox" class="vol" data-level="2">
+    <button id="volBtn" class="tb-btn icon" title="Volume (click to mute)">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path class="w1" d="M15.5 9.5a3.5 3.5 0 0 1 0 5"/><path class="w2" d="M18.5 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="m16 9.5 5 5m0-5-5 5"/></svg>
+    </button>
+    <div class="vol-pop">
+      <div class="vol-card">
+        <input id="volume" type="range" min="0" max="100" step="1" value="100" aria-label="Volume">
+        <output id="volOut">100%</output>
+      </div>
+    </div>
+  </div>
   <button id="micBtn" class="mic-pill" title="Listen to your piano with the microphone">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
     <span id="micLbl">Mic off</span>
@@ -98,6 +112,8 @@
   <div class="fill"></div>
   <div id="markers" class="markers"></div>
   <span id="timer" class="timer"></span>
+  <div class="scrub-line" hidden></div>
+  <div id="scrubTip" class="scrub-tip" hidden></div>
 </div>
 
 <section id="sheetWrap" class="sheet-wrap">
@@ -105,6 +121,10 @@
   <div class="playhead"></div>
   <div id="sheetMsg" class="sheet-msg"></div>
 </section>
+<div id="sheetBar" class="sheet-bar" hidden title="Drag to make the sheet music bigger or smaller. Double-click for its normal size">
+  <span class="grip" aria-hidden="true"></span>
+  <button id="sheetMinBtn" class="sheet-min" title="Hide the sheet music (it stays ready to bring back)">Hide sheet ▴</button>
+</div>
 
 <main id="stageWrap">
   <canvas id="stage"></canvas>
@@ -142,7 +162,9 @@
   <label><input type="checkbox" id="optMySound" checked> Make a sound when I use computer keys</label>
   <label><input type="checkbox" id="optOctave"> Accept any octave (easier)</label>
   <label><input type="checkbox" id="optChords" checked> Show chord names</label>
+  <label class="sub"><input type="checkbox" id="optNumerals" checked> With their numbers in the key (I, IV, V)</label>
   <label><input type="checkbox" id="optLyrics" checked> Show lyrics (when the song has them)</label>
+  <label><input type="checkbox" id="optGlow" checked> Glow on the keys being played</label>
   <label><input type="checkbox" id="optSheet" checked> Show sheet music</label>
   <label class="slider">Microphone sensitivity
     <input type="range" id="optSens" min="1" max="10" step="1" value="5">
@@ -155,19 +177,57 @@
   <button id="settingsClose">Done</button>
 </div>
 
+<div id="theory" class="theory hidden">
+  <div class="th-inner">
+    <div class="th-head">
+      <h2>Music theory</h2>
+      <span class="th-hint">Click any note, scale or chord to hear it</span>
+      <button id="thClose">Close</button>
+    </div>
+    <div class="th-layout">
+      <nav id="thTabs" class="th-nav" role="tablist" aria-label="Sections"></nav>
+      <div id="thBody"></div>
+    </div>
+  </div>
+</div>
+<div id="moveMenu" class="move-menu" hidden></div>
 <div id="library" class="library">
   <div class="lib-inner">
     <div class="lib-head">
       <div>
         <h2>Your songs</h2>
-        <p class="hint">Import MusicXML (.mxl, .musicxml) or MIDI (.mid) once and it stays here. You can also drag files onto this window.</p>
+        <p class="hint">Import MusicXML (.mxl, .musicxml) or MIDI (.mid) once and it stays here: Keyfall keeps its own copy, so you can delete the downloaded file afterwards. You can also drag files onto this window.</p>
       </div>
       <div class="row">
         <button id="importBtn" class="primary">Import songs</button>
         <button id="libClose" hidden>Back to song</button>
       </div>
     </div>
-    <div id="libSongs" class="lib-list"></div>
+    <div class="lib-cols">
+      <section class="lib-col folders-col">
+        <div class="lib-col-head">
+          <h3>Folders</h3>
+          <span class="spacer"></span>
+          <button id="newFolderBtn" class="lib-tool-btn" title="Make a folder to keep songs together">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg>
+            New folder
+          </button>
+        </div>
+        <div id="libFolders" class="lib-list lib-folders"></div>
+      </section>
+      <section class="lib-col songs-col">
+        <div class="lib-col-head">
+          <h3>Songs</h3>
+          <span id="libCount" class="lib-count"></span>
+          <span class="spacer"></span>
+          <div id="libSort" class="seg" role="radiogroup" aria-label="Sort songs">
+            <button data-v="added" role="radio" title="Newest imports first">Recently added</button>
+            <button data-v="az" role="radio" title="By name, grouped by first letter">A–Z</button>
+          </div>
+        </div>
+        <div id="libSongs" class="lib-list"></div>
+      </section>
+    </div>
 
     <h2 class="lib-sub">Practice songs</h2>
     <div id="libDemos" class="lib-list"></div>
@@ -208,6 +268,10 @@
         <span>Frame rate</span>
         <div id="vxFps" class="seg"><button data-v="24">24 fps</button><button data-v="30">30 fps</button><button data-v="60">60 fps</button></div>
         <span>Sound</span><select id="vxSound"></select>
+        <div id="vxSheetSizeRow" class="vx-rows">
+          <span>Sheet music size</span>
+          <div id="vxSheetSize" class="seg"><button data-v="small">Small</button><button data-v="medium">Medium</button><button data-v="large">Large</button></div>
+        </div>
       </div>
       <div class="vx-checks">
         <label><input type="checkbox" id="vxIntro"> 2-second title intro</label>
@@ -216,6 +280,7 @@
         <label><input type="checkbox" id="vxChords"> Chord names</label>
         <label><input type="checkbox" id="vxLyrics"> Lyrics</label>
         <label><input type="checkbox" id="vxLogo"> Keyfall logo on the intro</label>
+        <label><input type="checkbox" id="vxInfo"> Song title and info in the corner</label>
       </div>
       <p id="vxSheetNote" class="hint" hidden>This song has no sheet music (MIDI files don't include a score), so the video shows the falling notes only.</p>
       <div class="vx-est">
@@ -248,6 +313,11 @@
 <script src="js/renderer.js"></script>
 <script src="js/app.js"></script>
 <script src="js/lyrics-editor.js"></script>
+<script src="js/theory.js"></script>
+<script src="js/theory-song.js"></script>
+<script src="js/theory-learn.js"></script>
+<script src="js/theory-practice.js"></script>
+<script src="js/theory-rhythm.js"></script>
 <script src="js/mp4.js"></script>
 <script src="js/video.js"></script>
 </body>

@@ -116,6 +116,14 @@
       await tx('readwrite', (s) => s.put(entry));
     },
 
+    // Put a song in a folder (by name), or take it out of its folder (null)
+    async setFolder(id, folder) {
+      const entry = await tx('readonly', (s) => s.get(id));
+      if (!entry) return;
+      if (folder) entry.folder = folder; else delete entry.folder;
+      await tx('readwrite', (s) => s.put(entry));
+    },
+
     async remove(id) {
       await tx('readwrite', (s) => s.delete(id));
     },

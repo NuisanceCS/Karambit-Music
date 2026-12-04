@@ -169,6 +169,8 @@
       time: timeSigs.length ? timeSigs[0].num + '/' + timeSigs[0].den : '',
       timeChanges: new Set(timeSigs.map((t) => t.num + '/' + t.den)).size > 1,
       key: keySigs.length ? keyName(keySigs[0].fifths, keySigs[0].minor ? 'minor' : 'major') : '',
+      keyFifths: keySigs.length ? keySigs[0].fifths : null,
+      keyMode: keySigs.length ? (keySigs[0].minor ? 'minor' : 'major') : '',
       keyChanges: new Set(keySigs.map((k) => k.fifths)).size > 1,
       rights: copyright,
       parts: [...new Set(groups.map((g) => g.name))].filter((n) => n && !/^(piano|pno\.?|track \d+|untitled)$/i.test(n)),
@@ -316,6 +318,8 @@
         mode = bass === majorTonic ? 'major' : bass === (majorTonic + 9) % 12 ? 'minor' : '';
       }
       info.key = keyName(fifths, mode);
+      info.keyFifths = fifths;
+      info.keyMode = mode;
       info.keyChanges = new Set(keys.map((k) => txt(k.querySelector('fifths')))).size > 1;
     }
     return info;

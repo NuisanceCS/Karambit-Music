@@ -3,6 +3,7 @@
 (function () {
   const P = (window.PIANO = window.PIANO || {});
   let ctx = null, master = null, noiseBuf = null;
+  let level = 0.8; // master gain: 0.8 at full volume
   const held = new Map(); // midi -> voice (for keys held down)
   const voices = new Set();
 
@@ -13,7 +14,7 @@
       comp.threshold.value = -18;
       comp.ratio.value = 4;
       master = ctx.createGain();
-      master.gain.value = 0.8;
+      master.gain.value = level;
       master.connect(comp);
       comp.connect(ctx.destination);
     }
@@ -241,19 +242,23 @@
   };
   let current = 'piano';
 
-  function makeVoice(midi, vel) {
+  function makeVoice(midi, vel, when) {
     ensure();
-    const t = ctx.currentTime + 0.002;
+    const t = Math.max(ctx.currentTime, when || 0) + 0.002;
     const env = ctx.createGain(); // overall level, used to let go of the key
     env.connect(master);
     const made = (VOICES[current] || VOICES.piano).make(midi, vel, t, env);
     const stopAt = (when) => made.sources.forEach((s) => { try { s.stop(when); } catch (e) {} });
-    let released = false;
+    let releaseAt = Infinity;
     const voice = {
+      // Let go of the key at `when`. Can be called again with an earlier time (stopping a note that was
+      // scheduled to play, or to end, later): the earlier time wins.
       release(when = ctx.currentTime) {
-        if (released) return;
-        released = true;
+        when = Math.max(when, ctx.currentTime);
+        if (when >= releaseAt) return;
+        releaseAt = when;
         const g = env.gain;
+        g.cancelScheduledValues(when);
         g.setValueAtTime(1, when);
         g.setTargetAtTime(0, when, made.sustain ? 0.03 : 0.08); // the damper comes down
         stopAt(when + 0.6);
@@ -320,6 +325,11 @@
     renderOffline,
     ensure,
     get ctx() { return ctx; },
+    // Volume, 0 (silent) to 1 (full)
+    setVolume(v) {
+      level = 0.8 * Math.max(0, Math.min(1, v));
+      if (master) master.gain.setTargetAtTime(level, ctx.currentTime, 0.02);
+    },
     get output() { ensure(); return master; }, // used by the self-test to feed the synth into the "microphone"
     voices: Object.fromEntries(Object.entries(VOICES).map(([k, v]) => [k, v.name])),
     get voice() { return current; },
@@ -334,11 +344,24 @@
       return true;
     },
     get samplesState() { return sampled.state; },
-    // Play a note for a fixed length (seconds)
-    play(midi, dur, vel = 80) {
+    // Play a note for a fixed length (seconds); `when` (audio clock time) plays it later, exactly on time
+    play(midi, dur, vel = 80, when) {
       if (!ctx || ctx.state !== 'running') ensure();
-      const v = makeVoice(midi, vel);
-      v.release(ctx.currentTime + Math.max(0.08, dur));
+      const t = Math.max(ctx.currentTime, when || 0);
+      const v = makeVoice(midi, vel, t);
+      v.release(t + Math.max(0.08, dur));
+    },
+    // A metronome tick (higher and louder on the first beat of the bar)
+    click(accent, when) {
+      ensure();
+      const t = Math.max(ctx.currentTime, when || 0);
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = accent ? 1760 : 1175;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(accent ? 0.45 : 0.25, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+      o.connect(g); g.connect(master);
+      o.start(t); o.stop(t + 0.07);
     },
     noteOn(midi, vel = 90) {
       if (held.has(midi)) held.get(midi).release();

@@ -3,3 +3,7 @@ dist/
 .claude/
 mockups/
 *.lnk
+tools/transcribe/.venv/
+tools/transcribe/models/
+tools/transcribe/out/
+Melodies/

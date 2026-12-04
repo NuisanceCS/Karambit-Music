@@ -20,7 +20,7 @@
     stats: { hits: 0, wrong: 0, missed: 0 },
     markers: [],       // saved spots to jump back to (song seconds)
     chords: [],        // chord changes in the song, for the labels next to falling notes
-    opts: { names: true, chords: true, other: false, mySound: true, octave: false, fit: false, sheet: true, sens: 5, sound: 'grand', lyrics: true },
+    opts: { names: true, chords: true, other: false, mySound: true, octave: false, fit: false, sheet: true, sens: 5, sound: 'grand', lyrics: true, volume: 100, muted: false, sheetScale: 1, sheetMin: false, libSort: 'added', numerals: true, glow: true },
     isActive: (n) => S.hands === 'both' || n.hand === S.hands,
     get currentStep() { return S.steps[S.stepIdx] || null; },
   };
@@ -41,6 +41,7 @@
     song.maxDur = Math.max(...song.notes.map((n) => n.dur));
     S.song = song;
     S.songKey = key || 'song:' + song.title + ':' + song.notes.length;
+    S.musicKey = P.songKey(song); // the key the music is in (C major...), for the chord numbers
     S.loop = { a: null, b: null };
     S.markers = loadMarkers();
     renderMarkers();
@@ -57,9 +58,67 @@
     await loadSheet();
   }
 
+  // The sheet strip's size: drawn at sheetScale (dragging the bar under it), or tucked away (sheetMin)
+  const SCALE_MIN = 0.35, SCALE_MAX = 1.6;
+  function sizeSheet() {
+    const wrap = $('sheetWrap'), bar = $('sheetBar');
+    const on = !!(S.opts.sheet && S.song);
+    bar.hidden = !on;
+    wrap.classList.toggle('min', on && !!S.opts.sheetMin);
+    bar.classList.toggle('min', !!S.opts.sheetMin);
+    $('sheetMinBtn').textContent = S.opts.sheetMin ? 'Show sheet music ▾' : 'Hide sheet ▴';
+    $('sheetMinBtn').title = S.opts.sheetMin ? 'Bring the sheet music back' : 'Hide the sheet music (it stays ready to bring back)';
+    const s = Math.max(SCALE_MIN, Math.min(SCALE_MAX, S.opts.sheetScale || 1));
+    P.Sheet.setScale(s);
+    const nat = P.Sheet.ready ? P.Sheet.naturalHeight : 0;
+    wrap.style.height = nat ? Math.round(nat * s) + 'px' : '';
+  }
+  function setSheetMin(min) {
+    S.opts.sheetMin = !!min;
+    saveOpts();
+    sizeSheet();
+  }
+  function wireSheetBar() {
+    const bar = $('sheetBar');
+    let drag = null;
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('button')) return;
+      if (S.opts.sheetMin) return;
+      const nat = P.Sheet.naturalHeight;
+      if (!nat) return;
+      drag = { y: e.clientY, h: nat * P.Sheet.scale, nat };
+      bar.setPointerCapture(e.pointerId);
+      bar.classList.add('dragging');
+      e.preventDefault();
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const maxH = Math.max(80, window.innerHeight * 0.75);
+      const h = Math.max(40, Math.min(maxH, drag.h + e.clientY - drag.y));
+      S.opts.sheetScale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, h / drag.nat));
+      sizeSheet();
+    });
+    const end = () => {
+      if (!drag) return;
+      drag = null;
+      bar.classList.remove('dragging');
+      saveOpts();
+    };
+    bar.addEventListener('pointerup', end);
+    bar.addEventListener('pointercancel', end);
+    bar.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button') || S.opts.sheetMin) return;
+      S.opts.sheetScale = 1;
+      saveOpts();
+      sizeSheet();
+    });
+    $('sheetMinBtn').onclick = () => { setSheetMin(!S.opts.sheetMin); $('sheetMinBtn').blur(); };
+  }
+
   async function loadSheet() {
     const wrap = $('sheetWrap');
     wrap.classList.toggle('hidden', !S.opts.sheet);
+    sizeSheet();
     $('sheetMsg').textContent = '';
     if (!S.song || !S.opts.sheet) return;
     if (!S.song.xml) {
@@ -71,6 +130,7 @@
     try {
       await P.Sheet.load($('sheet'), S.song);
       $('sheetMsg').textContent = '';
+      sizeSheet();
     } catch (err) {
       console.error(err);
       $('sheetMsg').textContent = "This score couldn't be drawn, but you can still play it below.";
@@ -92,7 +152,10 @@
   // hand: only that hand's notes ('L' or 'R'), or both when left out.
   function chordAt(t, hand) {
     const notes = S.song.notes.filter((n) => (!hand || n.hand === hand) && n.start <= t + 0.04 && n.start + n.dur > t + 0.05);
-    const chord = P.chordName(notes);
+    // Unspelled (MIDI) notes are named to suit the key: flats in flat keys, and for chords borrowed from a flat side (♭VI, ♭VII...)
+    const key = S.musicKey;
+    let chord = P.chordName(notes, key && key.fifths < 0);
+    if (chord && key && key.fifths >= 0 && /^♭/.test(P.romanFor(chord, key))) chord = P.chordName(notes, true);
     return chord ? { chord, midis: [...new Set(notes.map((n) => n.midi))], hands: new Set(notes.map((n) => n.hand)), time: t } : null;
   }
 
@@ -111,7 +174,7 @@
         lastT = n.start;
         const c = chordAt(n.start, hand);
         const sym = c ? c.chord.symbol : null;
-        if (c && sym !== lastSym && keep(c)) S.chords.push({ ...c, side });
+        if (c && sym !== lastSym && keep(c)) S.chords.push({ ...c, side, numeral: P.romanFor(c.chord, S.musicKey) });
         lastSym = sym;
       }
     };
@@ -211,6 +274,7 @@
   //       | 'mic-any' (any other note the mic picked out, right or wrong)
   function onNoteOn(midi, vel, source) {
     if (source === 'keys' && S.opts.mySound) P.Synth.noteOn(midi, vel);
+    if (P.Theory && P.Theory.onNote(midi, source)) return; // the theory page's practice tools are listening
     const judging = S.song && S.mode !== 'listen' && !S.finished;
     // Playing one of the next notes while stopped (wait mode) starts the song right there.
     if (judging && !S.playing) {
@@ -386,11 +450,49 @@
     toastTimer = setTimeout(() => (t.hidden = true), ms);
   }
 
+  // ------------------------------------------------------------ volume
+  // Speaker button in the toolbar: hover for the slider, click to mute, scroll over it to change the volume.
+  function wireVolume() {
+    const box = $('volBox'), slider = $('volume'), out = $('volOut');
+    const apply = () => {
+      const v = S.opts.muted ? 0 : S.opts.volume;
+      P.Synth.setVolume(Math.pow(v / 100, 2)); // squared, so the slider feels even to the ear
+      slider.value = v;
+      out.textContent = v + '%';
+      box.dataset.level = v === 0 ? 0 : v < 50 ? 1 : 2;
+      $('volBtn').title = S.opts.muted ? 'Muted (click to unmute)' : 'Volume ' + v + '% (click to mute)';
+    };
+    const set = (v) => {
+      S.opts.volume = Math.max(0, Math.min(100, Math.round(v)));
+      S.opts.muted = false;
+      saveOpts();
+      apply();
+    };
+    slider.oninput = () => set(Number(slider.value));
+    slider.onpointerdown = () => box.classList.add('dragging');
+    window.addEventListener('pointerup', () => box.classList.remove('dragging'));
+    $('volBtn').onclick = () => {
+      if (S.opts.muted || S.opts.volume === 0) { S.opts.muted = false; if (!S.opts.volume) S.opts.volume = 60; }
+      else S.opts.muted = true;
+      saveOpts();
+      apply();
+      $('volBtn').blur();
+    };
+    box.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      set((S.opts.muted ? 0 : S.opts.volume) + (e.deltaY < 0 ? 5 : -5));
+    }, { passive: false });
+    // arrow keys on the slider mustn't also move through the song
+    slider.addEventListener('keydown', (e) => e.stopPropagation());
+    apply();
+  }
+
   // ------------------------------------------------------------ library
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   function showLibrary(show) {
     $('library').classList.toggle('hidden', !show);
+    document.body.classList.toggle('home', !!show); // the toolbar shows only what the home screen needs
     $('libClose').hidden = !S.song;
     if (show) {
       if (S.playing) togglePlay();
@@ -411,23 +513,208 @@
     const list = $('libSongs');
     let songs = [];
     try { songs = await P.Library.list(); } catch (e) { console.error(e); }
-    if (!songs.length) {
-      list.innerHTML = '<div class="lib-empty">Your imported songs will show up here. Click <b>Import songs</b> or drag a MusicXML or MIDI file onto this window.</div>';
-    } else {
-      list.innerHTML = songs.map((s) => `
-        <div class="lib-row" data-id="${s.id}">
+    const az = S.opts.libSort === 'az';
+    document.querySelectorAll('#libSort button').forEach((b) => b.classList.toggle('on', b.dataset.v === (az ? 'az' : 'added')));
+    libSongsCache = songs;
+    document.querySelector('.lib-cols').classList.toggle('no-songs', !songs.length);
+    const row = (s) => `
+        <div class="lib-row" data-id="${s.id}" draggable="true">
           <span class="badge ${s.kind === 'midi' ? 'midi' : ''}">${s.kind === 'midi' ? 'MIDI' : 'Sheet music'}</span>
           <span class="name" title="${esc(s.fileName)}">${esc(s.title)}</span>
           <span class="meta">${s.lastPlayed ? 'practised ' + when(s.lastPlayed) : 'added ' + when(s.added)}</span>
+          <button class="del" data-move="${s.id}" title="Put this song in a folder">Move</button>
           <button class="del" data-rename="${s.id}" title="Change the name">Rename</button>
           <button class="del" data-del="${s.id}" title="Remove from library">Remove</button>
-        </div>`).join('');
+        </div>`;
+
+    // Folders first, in A-Z order, each with its songs in A-Z order; then the songs not in a folder
+    const folders = folderNames(songs);
+    const open = openFolders();
+    const fbox = $('libFolders');
+    fbox.innerHTML = (!folders.length && !newFolderPending ? '<div class="lib-empty lib-folders-empty">No folders yet. Click <b>New folder</b> to keep songs together, like all your Zelda songs.</div>' : '') +
+      (newFolderPending ? `<div class="lib-folder-new"><span class="fold-ico">${FOLDER_SVG}</span><input class="rename" data-newfolder placeholder="Folder name, e.g. Zelda" maxlength="60"></div>` : '') +
+      folders.map((f) => {
+        const inside = songs.filter((s) => s.folder === f).sort(byTitle);
+        const isOpen = open.has(f);
+        return `<div class="lib-folder${isOpen ? ' open' : ''}" data-folder="${esc(f)}">
+          <div class="lib-folder-head" title="${isOpen ? 'Close' : 'Open'} this folder">
+            <span class="chev">▸</span><span class="fold-ico">${FOLDER_SVG}</span>
+            <span class="fname">${esc(f)}</span>
+            <span class="meta">${inside.length} song${inside.length === 1 ? '' : 's'}</span>
+            <button class="del" data-frename title="Change the folder's name">Rename</button>
+            <button class="del" data-fdel title="Delete the folder (its songs stay in your library)">Delete</button>
+          </div>
+          ${isOpen ? `<div class="lib-folder-songs">${inside.length ? inside.map(row).join('') : '<div class="lib-folder-empty">Empty: drag songs here, or use a song\'s <b>Move</b> button.</div>'}</div>` : ''}
+        </div>`;
+      }).join('');
+    const nf = fbox.querySelector('[data-newfolder]');
+    if (nf) wireNameInput(nf, '', async (name) => { newFolderPending = false; if (name) await addFolder(name, newFolderFor); newFolderFor = null; renderLibrary(); });
+
+    const filed = new Set(folders);
+    songs = songs.filter((s) => !s.folder || !filed.has(s.folder));
+    $('libCount').textContent = libSongsCache.length ? (songs.length === libSongsCache.length ? songs.length + (songs.length === 1 ? ' song' : ' songs') : songs.length + ' not in a folder') : '';
+    list.classList.toggle('grouped', az && songs.length > 0);
+    if (!songs.length && libSongsCache.length) {
+      list.innerHTML = '<div class="lib-empty">Every song is in a folder. Drag one here to take it out.</div>';
+    } else if (!songs.length) {
+      list.innerHTML = '<div class="lib-empty">Your imported songs will show up here. Click <b>Import songs</b> or drag a MusicXML or MIDI file onto this window.</div>';
+    } else if (!az) {
+      songs.sort((a, b) => (b.added || 0) - (a.added || 0));
+      list.innerHTML = songs.map(row).join('');
+    } else {
+      // A-Z: grouped under each song's first letter (accents ignored; numbers and symbols under #)
+      const letterOf = (t) => {
+        const c = (t || '').normalize('NFD').replace(/\p{M}/gu, '').replace(/^[^\p{L}\p{N}]+/u, '').charAt(0).toUpperCase();
+        return /[A-Z]/.test(c) ? c : '#';
+      };
+      songs.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true }));
+      const groups = new Map();
+      for (const s of songs) {
+        const l = letterOf(s.title);
+        if (!groups.has(l)) groups.set(l, []);
+        groups.get(l).push(s);
+      }
+      const keys = [...groups.keys()].sort((a, b) => (a === '#') - (b === '#') || a.localeCompare(b));
+      list.innerHTML = keys.map((l) => `
+        <div class="lib-group"><div class="lib-letter-col"><div class="lib-letter">${l}</div></div><div class="lib-group-rows">${groups.get(l).map(row).join('')}</div></div>`).join('');
     }
     $('libDemos').innerHTML = Object.entries(P.demos).map(([key, d]) => `
       <div class="lib-row" data-demo="${key}">
         <span class="badge">Sheet music</span>
         <span class="name">${esc(d.title)}</span>
       </div>`).join('');
+  }
+
+  // ------------------------------------------------------------ folders
+  // A song's folder is saved with it (entry.folder); the list of folder names, so empty ones stay, in localStorage.
+  const FOLDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+  const byTitle = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
+  const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+  let libSongsCache = [], newFolderPending = false, newFolderFor = null;
+  const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || '') || d; } catch (e) { return d; } };
+  const storedFolders = () => readJSON('keyfall.folders', []);
+  const saveFolders = (list) => localStorage.setItem('keyfall.folders', JSON.stringify([...new Set(list)]));
+  const openFolders = () => new Set(readJSON('keyfall.openFolders', []));
+  const saveOpen = (set) => localStorage.setItem('keyfall.openFolders', JSON.stringify([...set]));
+  const folderNames = (songs) => [...new Set([...storedFolders(), ...songs.map((s) => s.folder).filter(Boolean)])].sort(byName);
+  const sameName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }) === 0;
+
+  // Make a folder (or use the one that already has this name) and open it; optionally move a song into it
+  async function addFolder(name, songId) {
+    const existing = folderNames(libSongsCache).find((f) => sameName(f, name));
+    const f = existing || name;
+    saveFolders([...storedFolders(), f]);
+    const open = openFolders(); open.add(f); saveOpen(open);
+    if (songId) await P.Library.setFolder(songId, f);
+    return f;
+  }
+  async function renameFolder(old, name) {
+    const f = folderNames(libSongsCache).find((x) => sameName(x, name) && x !== old) || name;
+    for (const s of libSongsCache) if (s.folder === old) await P.Library.setFolder(s.id, f);
+    saveFolders(storedFolders().filter((x) => x !== old).concat(f));
+    const open = openFolders(); if (open.delete(old)) open.add(f); saveOpen(open);
+  }
+  async function deleteFolder(f) {
+    for (const s of libSongsCache) if (s.folder === f) await P.Library.setFolder(s.id, null);
+    saveFolders(storedFolders().filter((x) => x !== f));
+    const open = openFolders(); open.delete(f); saveOpen(open);
+  }
+  function startNewFolder(songId) {
+    newFolderPending = true;
+    newFolderFor = songId || null;
+    renderLibrary();
+  }
+
+  // A text box for a name: Enter saves, Escape cancels, clicking away saves
+  function wireNameInput(input, old, done) {
+    input.value = old;
+    setTimeout(() => { input.focus(); input.select(); }, 0);
+    let finished = false;
+    const finish = (save) => { if (finished) return; finished = true; const v = input.value.trim(); done(save && v && v !== old ? v : null); };
+    input.addEventListener('keydown', (ev) => {
+      ev.stopPropagation(); // typing here must not play notes or trigger shortcuts
+      if (ev.key === 'Enter') finish(true);
+      if (ev.key === 'Escape') finish(false);
+    });
+    input.addEventListener('keyup', (ev) => ev.stopPropagation());
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('click', (ev) => ev.stopPropagation());
+  }
+
+  // The Move menu: which folder a song goes in
+  function showMoveMenu(btn, id) {
+    const menu = $('moveMenu');
+    const song = libSongsCache.find((s) => s.id === id);
+    if (!song) return;
+    const folders = folderNames(libSongsCache);
+    menu.innerHTML = `<div class="mm-title">Move "${esc(song.title)}" to</div>` +
+      folders.map((f) => `<button data-to="${esc(f)}" ${song.folder === f ? 'disabled' : ''}>${FOLDER_SVG}<span>${esc(f)}</span>${song.folder === f ? '<i>✓</i>' : ''}</button>`).join('') +
+      `<button data-newin>＋ <span>New folder…</span></button>` +
+      (song.folder ? `<div class="mm-sep"></div><button data-out><span>Take out of "${esc(song.folder)}"</span></button>` : '');
+    menu.hidden = false;
+    const r = btn.getBoundingClientRect();
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + 'px';
+    menu.style.top = (r.bottom + 6 + h > window.innerHeight ? r.top - h - 6 : r.bottom + 6) + 'px';
+    menu.dataset.song = id;
+  }
+  function hideMoveMenu() { $('moveMenu').hidden = true; }
+
+  function wireFolders() {
+    $('newFolderBtn').onclick = () => startNewFolder(null);
+    const menu = $('moveMenu');
+    menu.addEventListener('click', async (e) => {
+      const b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      const id = menu.dataset.song;
+      hideMoveMenu();
+      if (b.dataset.newin != null) { startNewFolder(id); return; }
+      if (b.dataset.out != null) await P.Library.setFolder(id, null);
+      else if (b.dataset.to) {
+        await P.Library.setFolder(id, b.dataset.to);
+        const open = openFolders(); open.add(b.dataset.to); saveOpen(open);
+      }
+      renderLibrary();
+    });
+    document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && !e.target.closest('[data-move]')) hideMoveMenu(); }, true);
+    window.addEventListener('keydown', (e) => { if (e.code === 'Escape' && !menu.hidden) { hideMoveMenu(); e.stopImmediatePropagation(); } }, true);
+    $('library').addEventListener('scroll', hideMoveMenu);
+
+    // Dragging songs onto a folder (or onto the main list, to take them out of their folder)
+    const lib = $('library');
+    const SONG = 'application/x-keyfall-song';
+    lib.addEventListener('dragstart', (e) => {
+      const r = e.target.closest && e.target.closest('.lib-row[data-id]');
+      if (!r) return;
+      e.dataTransfer.setData(SONG, r.dataset.id);
+      e.dataTransfer.effectAllowed = 'move';
+      lib.classList.add('dragging-song');
+    });
+    lib.addEventListener('dragend', () => { lib.classList.remove('dragging-song'); lib.querySelectorAll('.drop-here').forEach((x) => x.classList.remove('drop-here')); });
+    const targetOf = (e) => e.target.closest && (e.target.closest('.lib-folder') || e.target.closest('#libSongs'));
+    lib.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer.types.includes(SONG)) return;
+      const t = targetOf(e);
+      lib.querySelectorAll('.drop-here').forEach((x) => x !== t && x.classList.remove('drop-here'));
+      if (!t) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      t.classList.add('drop-here');
+    });
+    lib.addEventListener('drop', async (e) => {
+      if (!e.dataTransfer.types.includes(SONG)) return;
+      const t = targetOf(e);
+      if (!t) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const id = e.dataTransfer.getData(SONG);
+      const f = t.classList.contains('lib-folder') ? t.dataset.folder : null;
+      const song = libSongsCache.find((s) => s.id === id);
+      if (!song || (song.folder || null) === f) return renderLibrary();
+      await P.Library.setFolder(id, f);
+      if (f) { const open = openFolders(); open.add(f); saveOpen(open); }
+      renderLibrary();
+    });
   }
 
   // Swap the song's name for a text box; Enter saves, Escape cancels.
@@ -462,6 +749,32 @@
   }
 
   async function onLibraryClick(e) {
+    const mv = e.target.closest('[data-move]');
+    if (mv) { e.stopPropagation(); if (!$('moveMenu').hidden && $('moveMenu').dataset.song === mv.dataset.move) hideMoveMenu(); else showMoveMenu(mv, mv.dataset.move); return; }
+    const folder = e.target.closest('.lib-folder');
+    if (folder && e.target.closest('.lib-folder-head')) {
+      const f = folder.dataset.folder;
+      if (e.target.closest('[data-fdel]')) {
+        const n = libSongsCache.filter((s) => s.folder === f).length;
+        if (confirm(`Delete the folder "${f}"?` + (n ? ` Its ${n} song${n === 1 ? '' : 's'} stay in your library.` : ''))) { await deleteFolder(f); renderLibrary(); }
+        return;
+      }
+      if (e.target.closest('[data-frename]')) {
+        const nameEl = folder.querySelector('.fname');
+        const input = document.createElement('input');
+        input.className = 'rename';
+        nameEl.textContent = '';
+        nameEl.appendChild(input);
+        wireNameInput(input, f, async (name) => { if (name) await renameFolder(f, name); renderLibrary(); });
+        return;
+      }
+      if (e.target.closest('input')) return;
+      const open = openFolders();
+      if (open.has(f)) open.delete(f); else open.add(f);
+      saveOpen(open);
+      renderLibrary();
+      return;
+    }
     const ren = e.target.closest('[data-rename]');
     if (ren) { e.stopPropagation(); startRename(ren.closest('.lib-row'), ren.dataset.rename); return; }
     const del = e.target.closest('[data-del]');
@@ -529,6 +842,7 @@
     const bpm = bpmNow();
     if (bpm) bits.push((i.tempoText ? i.tempoText + ' ' : '') + '♩ = ' + Math.round(bpm * S.tempo) + (S.tempo !== 1 ? ` (${Math.round(bpm)} at full speed)` : ''));
     if (i.key) bits.push(i.key.replace(/ \(.*\)$/, ''));
+    else if (S.musicKey) bits.push(S.musicKey.name + ' (guessed)');
     if (i.time) bits.push(i.time.replace(/ \(.*\)$/, ''));
     bits.push(fmtTime(S.song.duration / S.tempo));
     $('songInfo').textContent = bits.join(' · ') + '  ⓘ';
@@ -565,7 +879,8 @@
       add('Tempo', (i.tempoText ? i.tempoText + ', ' : '') + Math.round(now) + ' beats per minute here' + range +
         (S.tempo !== 1 ? `. You're practising at ${Math.round(S.tempo * 100)}%: ${Math.round(now * S.tempo)} BPM` : ''));
     } else add('Tempo', "The file doesn't say");
-    add('Key', i.key ? i.key + (i.keyChanges ? ', changes during the song' : '') : "The file doesn't say");
+    add('Key', i.key ? i.key + (i.keyChanges ? ', changes during the song' : '') + (S.musicKey && i.keyMode === '' ? `. Probably ${S.musicKey.name}, from the notes` : '')
+      : S.musicKey ? `The file doesn't say. Probably ${S.musicKey.name}, worked out from the notes` : "The file doesn't say");
     add('Time signature', i.time ? i.time + (i.timeChanges ? ', changes during the song' : '') : '');
     add('Length', fmtTime(song.duration) + (S.tempo !== 1 ? ` (${fmtTime(song.duration / S.tempo)} at ${Math.round(S.tempo * 100)}%)` : ''));
     add('Bars', String((song.measures || song.bars || []).length || ''));
@@ -775,6 +1090,14 @@
   function wire() {
     $('libraryBtn').onclick = () => showLibrary($('library').classList.contains('hidden'));
     $('libClose').onclick = () => showLibrary(false);
+    wireFolders();
+    $('libSort').onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      S.opts.libSort = b.dataset.v;
+      saveOpts();
+      renderLibrary();
+    };
     $('importBtn').onclick = () => $('fileInput').click();
     $('library').addEventListener('click', onLibraryClick);
     $('fileInput').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) importFiles(files); };
@@ -848,6 +1171,30 @@
     updateCalibNote();
     $('recBtn').onclick = toggleRecording;
 
+    // Hovering the time bar shows the time (and bar) you'd jump to
+    const scrub = (e) => {
+      const bar = $('progress'), line = bar.querySelector('.scrub-line'), tip = $('scrubTip');
+      if (!S.song || !e) { line.hidden = tip.hidden = true; return; }
+      const r = bar.getBoundingClientRect();
+      const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+      const t = f * S.song.duration;
+      let html = fmtTime(t);
+      const ms = S.song.measures || [];
+      if (ms.length) {
+        let lo = 0, hi = ms.length - 1;
+        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ms[mid].start <= t) lo = mid; else hi = mid - 1; }
+        html += `<span class="bar">bar ${ms[lo].index + 1}</span>`;
+      }
+      tip.innerHTML = html;
+      line.hidden = tip.hidden = false;
+      line.style.left = f * 100 + '%';
+      // keep the label inside the window
+      const w = tip.offsetWidth;
+      tip.style.left = Math.max(w / 2 + 4, Math.min(r.width - w / 2 - 4, f * r.width)) + 'px';
+    };
+    $('progress').addEventListener('mousemove', scrub);
+    $('progress').addEventListener('mouseleave', () => scrub(null));
+
     $('progress').onclick = (e) => {
       if (!S.song) return;
       const mk = e.target.closest('.marker');
@@ -891,11 +1238,15 @@
     bind('optMySound', 'mySound');
     bind('optOctave', 'octave');
     bind('optChords', 'chords');
+    bind('optNumerals', 'numerals');
+    bind('optGlow', 'glow');
     bind('optLyrics', 'lyrics');
     $('fitBtn').onclick = () => { S.opts.fit = !S.opts.fit; saveOpts(); computeRange(); $('fitBtn').blur(); };
     bind('optSheet', 'sheet', loadSheet);
     bind('optSens', 'sens');
     wireSound();
+    wireVolume();
+    wireSheetBar();
     $('midiBtn').onclick = () => P.Input.enableMidi();
     $('settingsBtn').onclick =() => ($('settings').hidden = !$('settings').hidden);
     $('settingsClose').onclick = () => ($('settings').hidden = true);
@@ -918,8 +1269,9 @@
 
     // Drag and drop
     let dragDepth = 0;
-    window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; $('drop').hidden = false; });
-    window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('drop').hidden = true; } });
+    const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; $('drop').hidden = false; });
+    window.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; $('drop').hidden = true; } });
     window.addEventListener('dragover', (e) => e.preventDefault());
     window.addEventListener('drop', (e) => {
       e.preventDefault();
@@ -994,10 +1346,13 @@
   setInterval(() => {
     if (!P.Input.mic.on) return;
     P.Input.mic.threshold = 28 - S.opts.sens * 2; // sensitivity 1..10 -> 26..8 dB above the room's noise (18 by default)
-    P.Input.pollMic(micTargets(), performance.now() / 1000, S.range);
+    const practice = P.Theory && P.Theory.micTargets(); // the theory page's note-reading practice
+    if (practice) P.Input.pollMic(practice, performance.now() / 1000, { lo: 36, hi: 96 });
+    else P.Input.pollMic(micTargets(), performance.now() / 1000, S.range);
   }, 25);
   showLibrary(true);
-  P.app = { loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, state: S };
+  P.app = { loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, setSheetMin, sizeSheet, state: S, saveOpts };
   if (P.LyricsEditor) P.LyricsEditor.wire();
   else window.addEventListener('DOMContentLoaded', () => P.LyricsEditor && P.LyricsEditor.wire());
+  window.addEventListener('DOMContentLoaded', () => P.Theory && P.Theory.wire());
 })();

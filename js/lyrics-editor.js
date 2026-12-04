@@ -37,6 +37,7 @@
       P.app.showToast('Turn on <b>Show sheet music</b> in Settings to edit lyrics: you pick notes in the sheet.');
       return;
     }
+    if (S.opts.sheetMin) P.app.setSheetMin(false); // you pick notes in the sheet, so bring it back
     if (S.playing) P.app.togglePlay();
     open = true;
     song = S.song;
@@ -204,6 +205,7 @@
     if (S.song !== song) return;
     try {
       await P.Sheet.load($('sheet'), song);
+      P.app.sizeSheet(); // words added or removed can change the score's height
     } catch (e) {
       console.warn('Redrawing the sheet failed', e);
     }
@@ -356,7 +358,7 @@
     const wrap = $('sheetWrap');
     const pxPerSec = () => {
       const a = P.Sheet.scrollAt(S.time - 0.5), b = P.Sheet.scrollAt(S.time + 0.5);
-      return a != null && b != null && b - a > 5 ? b - a : 120;
+      return a != null && b != null && b - a > 5 ? (b - a) * P.Sheet.scale : 120;
     };
     wrap.addEventListener('pointermove', (e) => {
       if (!open) return;

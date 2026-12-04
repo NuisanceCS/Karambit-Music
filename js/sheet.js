@@ -12,6 +12,7 @@
   let notes = []; // places words can go, for the lyrics editor: {mi, g, q, x, top, bottom, rest}
                   // (every note, plus each eighth of silence on a staff, marked rest: true)
   let staffBands = []; // per staff: {top, bottom} in score pixels
+  let scale = 1; // how big the score is drawn (the strip can be resized): 1 = as rendered
 
   // Where each note is, for clicking on notes in the lyrics editor; and spots along rests, for words
   // sung over silence (every eighth note where nothing sounds on that staff)
@@ -193,6 +194,9 @@
       });
       await osmd.load(song.xml);
       osmd.zoom = 0.75;
+      // OSMD starts a second row once the line passes 32767 px (a canvas limit); the SVG has no such
+      // limit, and the strip needs one row, so long pieces stay on one line
+      osmd.EngravingRules.SheetMaximumWidth = 1e7;
       osmd.render();
       buildIndex();
       buildNotes();
@@ -236,8 +240,16 @@
       const x = this.xAt(t);
       if (x == null) return;
       const sx = this.scrollAt(t);
-      container.style.transform = `translateX(${(playheadX - sx).toFixed(1)}px)`;
-      if (line) line.style.transform = `translateX(${(x - sx).toFixed(1)}px)`;
+      container.style.transform = `translateX(${(playheadX - sx * scale).toFixed(1)}px) scale(${scale})`;
+      if (line) line.style.transform = `translateX(${((x - sx) * scale).toFixed(1)}px)`;
+    },
+    // Drawing size: the strip can be made bigger or smaller by dragging its bottom edge
+    get scale() { return scale; },
+    setScale(s) { scale = s > 0 ? s : 1; },
+    // Height of the drawn score at its normal size, in pixels (0 if nothing is drawn)
+    get naturalHeight() {
+      const svg = ready && container && container.querySelector('svg');
+      return svg ? parseFloat(svg.getAttribute('height')) || svg.getBoundingClientRect().height / scale : 0;
     },
     // ---- for the lyrics editor
     get notes() { return notes; },
@@ -247,7 +259,7 @@
     noteAt(clientX, clientY) {
       if (!ready || !notes.length) return null;
       const r = container.getBoundingClientRect();
-      const x = clientX - r.left, y = clientY - r.top;
+      const x = (clientX - r.left) / scale, y = (clientY - r.top) / scale;
       let g = -1, best = Infinity;
       staffBands.forEach((b, k) => {
         if (!b) return;
@@ -277,7 +289,7 @@
     // A note's box on screen
     noteRect(n) {
       const r = container.getBoundingClientRect();
-      return { x: r.left + n.x, top: r.top + n.top, bottom: r.top + n.bottom };
+      return { x: r.left + n.x * scale, top: r.top + n.top * scale, bottom: r.top + n.bottom * scale };
     },
 
     // The rendered score as a standalone SVG, plus the box its ink occupies (for drawing it into video frames).
