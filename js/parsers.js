@@ -178,7 +178,7 @@
     // tempo over time (song seconds), for showing the BPM at the current spot
     const tempoMap = segs.map((sg) => ({ t: sg.sec, bpm: 60e6 / sg.uspq }));
     // MIDI has no score of its own, so write one from the notes (see midi2xml.js). The lyrics go into
-    // it too: the file's, or the ones edited in Keyfall (opts.lyricEdits).
+    // it too: the file's, or the ones edited in Karambit (opts.lyricEdits).
     const syllables = midiLyrics(lyricEvents, textEvents, toSec);
     const convert = (items) => P.midiToScore({ tpq, notes: raw, timeSigs, keySigs, toSec, lyrics: syllables, lyricItems: items });
     let sheet = null;

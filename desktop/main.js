@@ -1,7 +1,13 @@
-// Keyfall desktop shell (Electron). The app itself is the same web page in ../index.html;
+// Karambit desktop shell (Electron). The app itself is the same web page in ../index.html;
 // this file only opens the window and handles things a desktop app needs (microphone permission, links).
 const { app, BrowserWindow, session, shell, systemPreferences, Menu, screen } = require('electron');
 const path = require('path');
+const fs = require('fs');
+
+// The app used to be called Keyfall. Keep using that data folder (songs, settings, lyrics edits)
+// so nothing is lost with the new name.
+const oldData = path.join(app.getPath('appData'), 'Keyfall');
+if (fs.existsSync(oldData)) app.setPath('userData', oldData);
 
 const isMac = process.platform === 'darwin';
 // `npm start` (not an installed build) is test mode: open on the second monitor without stealing focus,
@@ -28,7 +34,7 @@ function createWindow() {
     minWidth: 820,
     minHeight: 560,
     backgroundColor: '#12141b',
-    title: 'Keyfall',
+    title: 'Karambit',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

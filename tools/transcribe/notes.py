@@ -314,7 +314,7 @@ def write_midi(notes, bt, phase, path, transpose, key, title):
     tr.append(mido.MetaMessage("track_name", name="Melody (right hand)", time=0))
     msgs = []
     s16 = tpq // 4
-    # Keyfall splits a one-track, one-channel MIDI between the hands at middle C. Putting the low notes on a
+    # Karambit splits a one-track, one-channel MIDI between the hands at middle C. Putting the low notes on a
     # second channel makes it read the track per channel, by its name ("right hand"), so all of it stays right hand.
     for a, b, p in clean:
         ch = 1 if p < 60 else 0

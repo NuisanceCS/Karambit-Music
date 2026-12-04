@@ -1,4 +1,4 @@
-// Keyfall main loop: song timing, "wait for me" logic, scoring, and the controls.
+// Karambit main loop: song timing, "wait for me" logic, scoring, and the controls.
 (function () {
   const P = window.PIANO;
   const $ = (id) => document.getElementById(id);
@@ -682,7 +682,7 @@
 
     // Dragging songs onto a folder (or onto the main list, to take them out of their folder)
     const lib = $('library');
-    const SONG = 'application/x-keyfall-song';
+    const SONG = 'application/x-karambit-song';
     lib.addEventListener('dragstart', (e) => {
       const r = e.target.closest && e.target.closest('.lib-row[data-id]');
       if (!r) return;
@@ -996,7 +996,7 @@
     calib.checking = true;
     $('calibDots').hidden = true;
     $('calibText').innerHTML = (weakBelow
-      ? `Your speaker or microphone barely carries the deepest part of low notes (below about ${weakBelow} Hz, around ${P.noteName(Math.round(69 + 12 * Math.log2(weakBelow / 440)))}), so Keyfall will now recognise them by their overtones.`
+      ? `Your speaker or microphone barely carries the deepest part of low notes (below about ${weakBelow} Hz, around ${P.noteName(Math.round(69 + 12 * Math.log2(weakBelow / 440)))}), so Karambit will now recognise them by their overtones.`
       : 'Your setup carries middle C fully, so no changes are needed.') +
       ' Play middle C once more to check.';
     $('calibHeard').textContent = 'Listening…';
@@ -1023,7 +1023,7 @@
     };
   }
 
-  // Record what the microphone hears (plus what Keyfall made of it) to a file, for troubleshooting.
+  // Record what the microphone hears (plus what Karambit made of it) to a file, for troubleshooting.
   let recTimer = null;
   async function toggleRecording() {
     const b = $('recBtn');
@@ -1054,9 +1054,9 @@
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     };
-    save(r.wav, `keyfall-mic-${stamp}.wav`);
-    const text = [`Keyfall microphone sample, ${new Date().toLocaleString()}`, `Length ${r.seconds.toFixed(1)} s. Calibration: ${P.Input.mic.weakBelow ? 'below ' + P.Input.mic.weakBelow + ' Hz' : 'none'}.`, 'Notes Keyfall heard:', ...r.log].join('\r\n');
-    save(new Blob([text], { type: 'text/plain' }), `keyfall-mic-${stamp}.txt`);
+    save(r.wav, `karambit-mic-${stamp}.wav`);
+    const text = [`Karambit microphone sample, ${new Date().toLocaleString()}`, `Length ${r.seconds.toFixed(1)} s. Calibration: ${P.Input.mic.weakBelow ? 'below ' + P.Input.mic.weakBelow + ' Hz' : 'none'}.`, 'Notes Karambit heard:', ...r.log].join('\r\n');
+    save(new Blob([text], { type: 'text/plain' }), `karambit-mic-${stamp}.txt`);
     showToast('Saved the recording to your Downloads folder.', 4000);
   }
 
@@ -1299,7 +1299,7 @@
       $('soundNote').textContent = 'Loading the piano recordings…';
       const ok = await P.Synth.setVoice('grand', (f) => { $('soundNote').textContent = 'Loading the piano recordings… ' + Math.round(f * 100) + '%'; });
       if (!ok) {
-        showToast("The recorded grand piano isn't installed yet, so Keyfall is using its own piano sound.", 6000);
+        showToast("The recorded grand piano isn't installed yet, so Karambit is using its own piano sound.", 6000);
         await P.Synth.setVoice('piano');
         S.opts.sound = 'piano';
         saveOpts();

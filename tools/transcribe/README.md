@@ -1,13 +1,13 @@
 # Song → melody MIDI
 
-Turns the singing in a recording into a right-hand melody MIDI file to import into Keyfall
+Turns the singing in a recording into a right-hand melody MIDI file to import into Karambit
 (Library → Import songs). Runs locally on CPU; a 3–4 minute song takes about 7 minutes in all.
 
 ## The easy way
 
 Drag a song onto **Song to melody.bat** in the piano app folder (or double-click it and pick one).
 It runs every step below and puts two files in the `Melodies` folder there:
-`<song> - melody.mid` to import into Keyfall, and `<song> - melody check.wav`, the singing with
+`<song> - melody.mid` to import into Karambit, and `<song> - melody check.wav`, the singing with
 the melody played on top, to hear how close it is. It works out the tempo, key and octave itself,
 and asks for the key only when the singing leaves it unclear. A song that has been run before skips
 the slow steps.

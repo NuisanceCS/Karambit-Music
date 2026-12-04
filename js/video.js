@@ -285,7 +285,7 @@
         g.fillStyle = '#8b92a2';
         g.textAlign = 'left';
         g.textBaseline = 'middle';
-        g.fillText('Keyfall', lx + ls + 12 * s, ly + ls / 2 + s);
+        g.fillText('Karambit', lx + ls + 12 * s, ly + ls / 2 + s);
       }
       g.restore();
     }
@@ -437,7 +437,7 @@
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 120000);
   }
-  const safeName = (t) => (t || 'Keyfall video').replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Keyfall video';
+  const safeName = (t) => (t || 'Karambit video').replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Karambit video';
 
   // ---------------------------------------------------------------- dialog
   function seg(id, key, parse) {

@@ -2,7 +2,7 @@
 // next to the built-in practice songs and open with one click.
 (function () {
   const P = (window.PIANO = window.PIANO || {});
-  const DB_NAME = 'keyfall';
+  const DB_NAME = 'keyfall'; // the app's old name; kept (like the keyfall.* settings) so saved songs carry over
   const STORE = 'songs';
   let dbp = null;
 
@@ -30,7 +30,7 @@
   }
 
   // Works out what a file is from its first bytes and returns a song, or throws.
-  // opts.lyricEdits: lyrics edited in Keyfall, used in place of the file's
+  // opts.lyricEdits: lyrics edited in Karambit, used in place of the file's
   async function parseBuffer(buf, opts = {}) {
     const magic = String.fromCharCode(...new Uint8Array(buf.slice(0, 4)));
     if (magic === 'MThd') return { kind: 'midi', song: P.parseMidi(buf, opts) };
@@ -90,7 +90,7 @@
       return { entry, song };
     },
 
-    // Save lyrics edited in Keyfall with the song (null puts the file's lyrics back)
+    // Save lyrics edited in Karambit with the song (null puts the file's lyrics back)
     async saveLyrics(id, items) {
       const entry = await tx('readonly', (s) => s.get(id));
       if (!entry) return;

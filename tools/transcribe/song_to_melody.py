@@ -3,7 +3,7 @@
 Usage: python song_to_melody.py [song files...]   (no files: a window opens to pick them)
 For each song: separates the vocals, tracks the pitch, writes the melody, and makes a listening check.
 Results go to the "Melodies" folder in the piano app folder:
-  <song> - melody.mid          import into Keyfall (Library > Import songs)
+  <song> - melody.mid          import into Karambit (Library > Import songs)
   <song> - melody check.wav    the singing with the melody played on top, to hear if it's right
 """
 import re
@@ -83,7 +83,7 @@ def main():
         print(f"  Saved: {mid.name} and {wav.name}")
     if made:
         print(f"\nDone. Your melodies are in {RESULTS}")
-        print("Import the .mid file into Keyfall (Library > Import songs). Listen to the check .wav to hear how close it is.")
+        print("Import the .mid file into Karambit (Library > Import songs). Listen to the check .wav to hear how close it is.")
         subprocess.run(["explorer", str(RESULTS)])
 
 

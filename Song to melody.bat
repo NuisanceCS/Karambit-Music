@@ -1,6 +1,6 @@
 @echo off
 rem Song to melody: drag a song (MP3, WAV, M4A, FLAC...) onto this file, or double-click it to pick one.
-rem It turns the singing into a melody MIDI for Keyfall, plus a listening check, in the "Melodies" folder.
+rem It turns the singing into a melody MIDI for Karambit, plus a listening check, in the "Melodies" folder.
 setlocal
 title Song to melody
 set "TOOLS=%~dp0tools\transcribe"

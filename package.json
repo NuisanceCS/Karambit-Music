@@ -1,6 +1,6 @@
 {
-  "name": "keyfall",
-  "productName": "Keyfall",
+  "name": "karambit",
+  "productName": "Karambit",
   "version": "0.1.0",
   "license": "GPL-3.0-only",
   "description": "Piano practice: sheet music becomes falling notes that wait for you to play them.",
@@ -17,8 +17,8 @@
     "electron-builder": "^26.18.0"
   },
   "build": {
-    "appId": "com.keyfall.app",
-    "productName": "Keyfall",
+    "appId": "com.karambit.app",
+    "productName": "Karambit",
     "directories": {
       "output": "dist"
     },
@@ -50,7 +50,7 @@
       "identity": "-",
       "hardenedRuntime": false,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Keyfall listens to your piano so it can tell when you play the right notes."
+        "NSMicrophoneUsageDescription": "Karambit listens to your piano so it can tell when you play the right notes."
       }
     },
     "win": {

@@ -1,4 +1,4 @@
-# Keyfall
+# Karambit
 
 A piano practice app for Windows and Mac (also runs in a browser). Open sheet music and the notes fall toward an on-screen keyboard, with the real score scrolling along above. In **Wait for me** mode the song pauses until you play the right keys. It listens through the microphone, a MIDI keyboard, or your computer keys.
 
@@ -14,7 +14,7 @@ A piano practice app for Windows and Mac (also runs in a browser). Open sheet mu
   - **Learn**: scales & keys, modes and other scales (pentatonic, blues…), all chords, inversions and left-hand patterns, the circle of fifths, intervals, rhythm, and a searchable glossary of markings and symbols.
   - **Practice**: note reading (play the note shown, through the mic, a MIDI keyboard or the computer keys), ear training (intervals and chords), and a rhythm tap-along that scores your timing.
 - **Folders** in the library keep songs together (New folder, then a song's **Move** button, or drag songs onto a folder). Folders and the songs in them are always in A–Z order.
-- MIDI files have no score of their own, so Keyfall writes one from the notes (rests, ties, triplets, key changes, rolled chords and tremolos). MIDI exported from notation software comes out cleanest.
+- MIDI files have no score of their own, so Karambit writes one from the notes (rests, ties, triplets, key changes, rolled chords and tremolos). MIDI exported from notation software comes out cleanest.
 - The camera button exports the song as an MP4 video (720p to 4K, 24 to 60 fps) with a 2-second title intro, the sheet music, the falling notes and the lyrics. It's saved to your Downloads folder.
 - **Settings → Sound** picks the piano sound: a recorded grand piano (the default), a modelled piano, soft felt piano, electric piano, music box, organ, or the original simple sound.
 - Only have a PDF or photo of the music? Convert it to MusicXML with [Audiveris](https://github.com/Audiveris/audiveris/releases) (free), then open the `.mxl`.
@@ -23,13 +23,13 @@ Shortcuts: Space plays or pauses, R restarts, the arrow keys jump back or forwar
 
 ## Desktop app (Windows and Mac)
 
-Keyfall runs as a desktop app built with Electron.
+Karambit runs as a desktop app built with Electron.
 
 - `npm install` once, then `npm start` opens the app for testing
 - `npm run dist:win` builds a Windows installer into `dist/`
 - Mac builds have to be made on a Mac. The GitHub workflow in `.github/workflows/build.yml` does this on GitHub's machines: run it from the Actions tab, or push a tag like `v0.1.0` to attach the builds to a Release.
 
-The Mac app isn't signed with a paid Apple developer certificate, so the first time you open it, macOS will refuse. Right-click Keyfall in Applications, choose **Open**, then confirm. If macOS says the app is "damaged", run `xattr -cr /Applications/Keyfall.app` in Terminal once.
+The Mac app isn't signed with a paid Apple developer certificate, so the first time you open it, macOS will refuse. Right-click Karambit in Applications, choose **Open**, then confirm. If macOS says the app is "damaged", run `xattr -cr /Applications/Karambit.app` in Terminal once.
 
 ## Browser version
 
@@ -51,7 +51,7 @@ The Mac app isn't signed with a paid Apple developer certificate, so the first t
 
 ## Licences
 
-Keyfall is released under the GNU GPL v3 (see `LICENSE`).
+Karambit is released under the GNU GPL v3 (see `LICENSE`).
 
 - Recorded grand piano: [Salamander Grand Piano](https://tonejs.github.io/audio/salamander/) by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). If you use this sound in a video or recording, credit it as "Salamander Grand Piano by Alexander Holm (CC BY 3.0)".
 - Sheet music display: OpenSheetMusicDisplay, BSD-3 (`lib/OSMD-LICENSE.txt`).

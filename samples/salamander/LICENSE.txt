@@ -6,4 +6,4 @@ https://creativecommons.org/licenses/by/3.0/
 
 These MP3 files are the reduced set published with Tone.js
 (https://tonejs.github.io/audio/salamander/): one note every three keys, from A0 to C8.
-Keyfall plays them unchanged, pitching notes in between from the nearest recording.
+Karambit plays them unchanged, pitching notes in between from the nearest recording.
