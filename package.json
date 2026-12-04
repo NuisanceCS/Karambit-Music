@@ -1,9 +1,9 @@
 {
   "name": "karambit",
   "productName": "Karambit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "GPL-3.0-only",
-  "description": "Piano practice: sheet music becomes falling notes that wait for you to play them.",
+  "description": "Piano and guitar practice: sheet music and tabs become falling notes that wait for you to play them.",
   "main": "desktop/main.js",
   "private": true,
   "scripts": {
@@ -60,8 +60,17 @@
           "arch": [
             "x64"
           ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
         }
       ]
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-portable.exe"
     },
     "nsis": {
       "oneClick": false,

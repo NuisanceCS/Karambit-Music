@@ -31,12 +31,22 @@
 
   // Works out what a file is from its first bytes and returns a song, or throws.
   // opts.lyricEdits: lyrics edited in Karambit, used in place of the file's
+  // opts.name: the file's name. Plain text that isn't MusicXML is read as a chord sheet.
+  // opts.track: which part of a Guitar Pro file
   async function parseBuffer(buf, opts = {}) {
     const magic = String.fromCharCode(...new Uint8Array(buf.slice(0, 4)));
+    if (P.GuitarPro && P.GuitarPro.isGuitarPro(opts.name, new Uint8Array(buf.slice(0, 32)))) {
+      return { kind: 'gp', song: P.GuitarPro.read(buf, opts.track) };
+    }
     if (magic === 'MThd') return { kind: 'midi', song: P.parseMidi(buf, opts) };
     if (magic.startsWith('PK')) return { kind: 'xml', song: await P.parseMxl(buf, opts) };
-    return { kind: 'xml', song: P.parseMusicXML(P.decodeText(new Uint8Array(buf)), opts) };
+    const text = P.decodeText(new Uint8Array(buf));
+    if (!/^\s*(<\?xml|<!DOCTYPE|<score-partwise|<score-timewise)/i.test(text.slice(0, 600)) && P.Guitar) {
+      return { kind: 'chords', song: P.Guitar.parseChordSheet(text, opts.name || '') };
+    }
+    return { kind: 'xml', song: P.parseMusicXML(text, opts) };
   }
+  const instrumentOf = (song) => (song.guitar || song.chordOnly ? 'guitar' : 'piano');
 
   P.Library = {
     parseBuffer,
@@ -55,21 +65,24 @@
     },
 
     // Checks the file is readable, then stores it. Returns the new entry (with the parsed song).
-    async add(file) {
-      const buf = await file.arrayBuffer();
-      const { kind, song } = await parseBuffer(buf);
+    // opts.track / opts.part: one part of a Guitar Pro file (its index and name, added to the title)
+    async add(file, opts = {}) {
+      const buf = opts.buf || (await file.arrayBuffer());
+      const { kind, song } = await parseBuffer(buf, { name: file.name, track: opts.track });
       const base = file.name.replace(/\.[^.]+$/, '');
       const entry = {
         id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-        title: base.replace(/[_]+/g, ' ').trim() || song.title || 'Untitled', // the file name; rename any time
+        title: (base.replace(/[_]+/g, ' ').trim() || song.title || 'Untitled') + (opts.part ? ' (' + opts.part + ')' : ''), // the file name; rename any time
         fileTitle: true,
         fileName: file.name,
         kind,
-        noteCount: song.notes.length,
+        instrument: instrumentOf(song), // which library it shows in: piano or guitar
+        noteCount: song.notes.length || (song.chordList || []).length,
         added: Date.now(),
         lastPlayed: 0,
         data: buf,
       };
+      if (opts.track != null) entry.gpTrack = opts.track;
       await tx('readwrite', (s) => s.put(entry));
       return { entry, song };
     },
@@ -79,11 +92,11 @@
       if (!entry) throw new Error('That song is no longer in your library.');
       let song;
       try {
-        ({ song } = await parseBuffer(entry.data, { lyricEdits: entry.lyricEdits || null }));
+        ({ song } = await parseBuffer(entry.data, { lyricEdits: entry.lyricEdits || null, name: entry.fileName, track: entry.gpTrack }));
       } catch (e) {
         if (!entry.lyricEdits) throw e;
         console.warn('Edited lyrics could not be applied; using the file as it is.', e);
-        ({ song } = await parseBuffer(entry.data));
+        ({ song } = await parseBuffer(entry.data, { name: entry.fileName, track: entry.gpTrack }));
       }
       entry.lastPlayed = Date.now();
       await tx('readwrite', (s) => s.put(entry));
@@ -106,7 +119,15 @@
     async fileSong(id) {
       const entry = await tx('readonly', (s) => s.get(id));
       if (!entry) throw new Error('That song is no longer in your library.');
-      return (await parseBuffer(entry.data)).song;
+      return (await parseBuffer(entry.data, { name: entry.fileName, track: entry.gpTrack })).song;
+    },
+
+    // Which part of a Guitar Pro file the song plays
+    async setTrack(id, track) {
+      const entry = await tx('readonly', (s) => s.get(id));
+      if (!entry) return;
+      entry.gpTrack = track;
+      await tx('readwrite', (s) => s.put(entry));
     },
 
     async rename(id, title) {
@@ -121,6 +142,14 @@
       const entry = await tx('readonly', (s) => s.get(id));
       if (!entry) return;
       if (folder) entry.folder = folder; else delete entry.folder;
+      await tx('readwrite', (s) => s.put(entry));
+    },
+
+    // Show a song in the piano or the guitar library
+    async setInstrument(id, instrument) {
+      const entry = await tx('readonly', (s) => s.get(id));
+      if (!entry) return;
+      entry.instrument = instrument;
       await tx('readwrite', (s) => s.put(entry));
     },
 

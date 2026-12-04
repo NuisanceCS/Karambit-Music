@@ -79,12 +79,40 @@
     // recognised from its harmonics instead. Set by "Calibrate microphone" (0 = not calibrated).
     weakBelow: +(localStorage.getItem('keyfall.weakBelow') || 0) };
 
-  async function enableMic() {
+  // o: { deviceId (an audio interface, a USB guitar cable...; '' = the computer's default),
+  //      channel ('both' | '1' | '2': an interface's input the guitar is plugged into) }
+  async function enableMic(o = {}) {
     const ctx = P.Synth.ensure();
-    mic.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 2 } };
+    if (o.deviceId) audio.deviceId = { exact: o.deviceId };
+    try {
+      mic.stream = await navigator.mediaDevices.getUserMedia({ audio });
+    } catch (err) {
+      if (!o.deviceId) throw err;
+      delete audio.deviceId; // that device is gone (unplugged): use the default one
+      mic.stream = await navigator.mediaDevices.getUserMedia({ audio });
+    }
+    const track = mic.stream.getAudioTracks()[0];
+    mic.deviceLabel = track ? track.label : '';
+    mic.deviceId = track && track.getSettings ? track.getSettings().deviceId || '' : '';
+    const raw = ctx.createMediaStreamSource(mic.stream);
+    // each input on its own, for the level meters and for listening to just one of them
+    const split = ctx.createChannelSplitter(2);
+    raw.connect(split);
+    mic.chan = [0, 1].map((k) => {
+      const a = ctx.createAnalyser();
+      a.fftSize = 1024;
+      split.connect(a, k);
+      return a;
     });
-    const src = ctx.createMediaStreamSource(mic.stream);
+    mic.chanBuf = new Float32Array(1024);
+    let src = raw;
+    if (o.channel === '1' || o.channel === '2') {
+      src = ctx.createGain();
+      split.connect(src, o.channel === '2' ? 1 : 0);
+    }
+    mic.input = src;
+    mic.raw = raw;
     mic.analyser = ctx.createAnalyser();
     mic.analyser.fftSize = 8192;
     mic.analyser.smoothingTimeConstant = 0;
@@ -108,6 +136,7 @@
   }
 
   function disableMic() {
+    setMonitor(null);
     mic.on = false;
     if (mic.stream) mic.stream.getTracks().forEach((t) => t.stop());
     mic.stream = null;
@@ -431,7 +460,7 @@
   function startRecording(maxSec = 90) {
     if (!mic.on) throw new Error('Turn the microphone on first.');
     const ctx = mic.analyser.context;
-    const src = ctx.createMediaStreamSource(mic.stream);
+    const src = mic.input || ctx.createMediaStreamSource(mic.stream);
     const proc = ctx.createScriptProcessor(4096, 1, 1);
     const rec = { chunks: [], len: 0, rate: ctx.sampleRate, t0: ctx.currentTime, src, proc, log: [], maxSec };
     proc.onaudioprocess = (e) => {
@@ -449,7 +478,7 @@
     const rec = mic.rec;
     if (!rec) return null;
     mic.rec = null;
-    rec.src.disconnect();
+    try { rec.src.disconnect(rec.proc); } catch (e) {} // (the input also feeds the listener: only unhook the recorder)
     rec.proc.disconnect();
     const n = rec.len, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
     const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
@@ -462,7 +491,89 @@
     return { wav: new Blob([buf], { type: 'audio/wav' }), log: rec.log, seconds: n / rec.rate };
   }
 
+  // ------------------------------------------------------------ hearing a plugged-in guitar
+  // o: null (off) or { tone: 'clean' | 'crunch' | 'drive', volume: 0-100 }. The guitar goes through a small amp:
+  // a little drive, then a speaker-like filter that takes off the fizz.
+  function setMonitor(o) {
+    if (mic.mon) { try { mic.input.disconnect(mic.mon.first); } catch (e) {} mic.mon.out.disconnect(); mic.mon = null; }
+    if (!o || !mic.on || !mic.input) return;
+    const ctx = mic.input.context;
+    const drive = { clean: 0, crunch: 8, drive: 40 }[o.tone] || 0;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 75;
+    const pre = ctx.createGain(); pre.gain.value = 1 + drive / 6;
+    let node = hp.connect(pre);
+    if (drive) {
+      const sh = ctx.createWaveShaper();
+      const n = 2048, curve = new Float32Array(n);
+      for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; curve[i] = Math.tanh(x * (1 + drive / 4)) / Math.tanh(1 + drive / 4); }
+      sh.curve = curve;
+      sh.oversample = '4x';
+      node = node.connect(sh);
+    }
+    const cab = ctx.createBiquadFilter(); cab.type = 'lowpass'; cab.frequency.value = drive ? 4600 : 7500; cab.Q.value = 0.8;
+    const mid = ctx.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = 800; mid.gain.value = drive ? 3 : 1;
+    const out = ctx.createGain();
+    out.gain.value = Math.pow((o.volume == null ? 70 : o.volume) / 100, 2) * (drive ? 0.5 : 1.4);
+    node.connect(cab).connect(mid).connect(out).connect(ctx.destination);
+    mic.input.connect(hp);
+    mic.mon = { first: hp, out };
+  }
+
+  // How loud each input of the device is right now (0-1), for the level meters: [input 1, input 2]
+  function channelLevels() {
+    if (!mic.on || !mic.chan) return [0, 0];
+    return mic.chan.map((a) => {
+      a.getFloatTimeDomainData(mic.chanBuf);
+      let pk = 0;
+      for (let i = 0; i < mic.chanBuf.length; i++) pk = Math.max(pk, Math.abs(mic.chanBuf[i]));
+      return pk;
+    });
+  }
+
+  // The pitch of a single note being played (for the tuner): { freq, clarity } or null. YIN method.
+  function detectPitch() {
+    if (!mic.on) return null;
+    const a = mic.analyser, sr = a.context.sampleRate;
+    if (!mic.tbuf || mic.tbuf.length !== a.fftSize) mic.tbuf = new Float32Array(a.fftSize);
+    a.getFloatTimeDomainData(mic.tbuf);
+    const buf = mic.tbuf;
+    let rms = 0;
+    for (let i = 0; i < buf.length; i++) rms += buf[i] * buf[i];
+    rms = Math.sqrt(rms / buf.length);
+    if (rms < 0.004) return null;
+    const tauMin = Math.floor(sr / 1100), tauMax = Math.min(Math.floor(sr / 55), buf.length / 2 - 1);
+    const Wn = Math.min(2048, buf.length - tauMax - 2);
+    const off = buf.length - Wn - tauMax - 1; // the most recent sound
+    const d = new Float32Array(tauMax + 1);
+    for (let tau = 1; tau <= tauMax; tau++) {
+      let sum = 0;
+      for (let i = 0; i < Wn; i++) { const x = buf[off + i] - buf[off + i + tau]; sum += x * x; }
+      d[tau] = sum;
+    }
+    let run = 0, best = -1;
+    const cm = new Float32Array(tauMax + 1);
+    cm[0] = 1;
+    for (let tau = 1; tau <= tauMax; tau++) { run += d[tau]; cm[tau] = run ? (d[tau] * tau) / run : 1; }
+    for (let tau = tauMin; tau <= tauMax; tau++) {
+      if (cm[tau] < 0.15) { while (tau + 1 <= tauMax && cm[tau + 1] < cm[tau]) tau++; best = tau; break; }
+    }
+    if (best < 0) return null;
+    const x0 = cm[best - 1], x1 = cm[best], x2 = best + 1 <= tauMax ? cm[best + 1] : x1;
+    const shift = (x0 - x2) / (2 * (x0 - 2 * x1 + x2) || 1);
+    return { freq: sr / (best + (isFinite(shift) ? Math.max(-1, Math.min(1, shift)) : 0)), clarity: 1 - x1, level: rms };
+  }
+
+  async function listDevices() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+    const all = await navigator.mediaDevices.enumerateDevices();
+    return all.filter((d) => d.kind === 'audioinput');
+  }
+
   P.Input = {
+    setMonitor,
+    channelLevels,
+    detectPitch,
+    listDevices,
     startRecording,
     stopRecording,
     get recording() { return mic.rec ? (mic.analyser.context.currentTime - mic.rec.t0) : null; },

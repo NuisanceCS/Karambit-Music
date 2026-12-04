@@ -231,7 +231,75 @@
     return { sources: [src], length: buf.duration / src.playbackRate.value };
   }
 
+  // ---------------------------------------------------------------- guitars (plucked strings)
+  // Karplus-Strong: a short burst of noise runs round a loop one period long, losing a little of its top
+  // end on every trip, much like a plucked string ringing out. Each note is worked out once and kept.
+  const GUITARS = {
+    acoustic: { bright: 0.6, t60: [3.4, 1.0], pos: 0.14, body: [[110, 5, 1.2], [230, 3, 1.4], [3000, 2, 0.9]], gain: 0.9, lp: 9000 },
+    nylon: { bright: 0.32, t60: [2.8, 0.9], pos: 0.18, body: [[100, 5, 1.2], [210, 2.5, 1.4]], gain: 1.0, lp: 4000 },
+    electric: { bright: 0.72, t60: [5, 2.2], pos: 0.1, body: [[900, 2, 0.7]], gain: 0.75, lp: 5200, hp: 85 },
+  };
+  const plucked = new Map();
+  function pluckBuffer(kind, m, rate) {
+    const key = kind + ':' + m + ':' + rate;
+    let buf = plucked.get(key);
+    if (buf) return buf;
+    const k = GUITARS[kind];
+    const f = freq(m), N = rate / f;
+    const t60 = Math.max(k.t60[1], k.t60[0] - ((m - 40) * (k.t60[0] - k.t60[1])) / 40);
+    const len = Math.ceil(rate * Math.min(5, t60));
+    const y = new Float32Array(len);
+    const D = Math.max(2, Math.floor(N - 0.5)), frac = N - 0.5 - D;
+    const loss = Math.pow(10, -3 / (t60 * f)); // per trip round the string: down 60 dB after t60 seconds
+    // the pluck: smoothed noise, minus a delayed copy (plucking part way along the string mutes some overtones)
+    const ex = new Float32Array(D + 3);
+    let lp = 0, mean = 0;
+    for (let i = 0; i < ex.length; i++) { lp += k.bright * (Math.random() * 2 - 1 - lp); ex[i] = lp; mean += lp; }
+    mean /= ex.length;
+    const pp = Math.max(1, Math.round(N * k.pos));
+    for (let i = 0; i < ex.length && i < len; i++) y[i] = ex[i] - mean - (i >= pp ? 0.85 * (ex[i - pp] - mean) : 0);
+    for (let i = D + 3; i < len; i++) {
+      const a = 0.5 * (y[i - D] + y[i - D - 1]), b = 0.5 * (y[i - D - 1] + y[i - D - 2]);
+      y[i] = loss * ((1 - frac) * a + frac * b);
+    }
+    let peak = 0;
+    for (let i = 0; i < Math.min(len, D * 8); i++) peak = Math.max(peak, Math.abs(y[i]));
+    const norm = peak ? 0.6 / peak : 1;
+    for (let i = 0; i < len; i++) y[i] *= norm;
+    for (let i = Math.max(0, len - 2000); i < len; i++) y[i] *= (len - i) / 2000; // no click at the very end
+    buf = new AudioBuffer({ length: len, sampleRate: rate, numberOfChannels: 1 });
+    buf.copyToChannel(y, 0);
+    if (plucked.size > 150) plucked.delete(plucked.keys().next().value);
+    plucked.set(key, buf);
+    return buf;
+  }
+  const guitar = (kind) => (m, vel, t, out) => {
+    const k = GUITARS[kind];
+    const buf = pluckBuffer(kind, m, ctx.sampleRate);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const v = vel / 127;
+    const lpf = ctx.createBiquadFilter(); // softer picking sounds darker
+    lpf.type = 'lowpass';
+    lpf.frequency.value = k.lp * (0.45 + 0.55 * v);
+    let node = src.connect(lpf);
+    for (const [fq, db, q] of k.body) {
+      const b = ctx.createBiquadFilter();
+      b.type = 'peaking'; b.frequency.value = fq; b.gain.value = db; b.Q.value = q;
+      node = node.connect(b);
+    }
+    if (k.hp) { const h = ctx.createBiquadFilter(); h.type = 'highpass'; h.frequency.value = k.hp; node = node.connect(h); }
+    const g = ctx.createGain();
+    g.gain.value = k.gain * (0.35 + 0.75 * v);
+    node.connect(g).connect(out);
+    src.start(t);
+    return { sources: [src], length: buf.duration };
+  };
+
   const VOICES = {
+    acoustic: { name: 'Steel-string acoustic guitar', make: guitar('acoustic'), guitar: true },
+    nylon: { name: 'Nylon-string (classical) guitar', make: guitar('nylon'), guitar: true },
+    electric: { name: 'Clean electric guitar', make: guitar('electric'), guitar: true },
     grand: { name: 'Grand piano (recorded)', make: grand },
     piano: { name: 'Piano', make: piano },
     soft: { name: 'Soft felt piano', make: soft },
@@ -332,6 +400,7 @@
     },
     get output() { ensure(); return master; }, // used by the self-test to feed the synth into the "microphone"
     voices: Object.fromEntries(Object.entries(VOICES).map(([k, v]) => [k, v.name])),
+    isGuitarVoice: (k) => !!(VOICES[k] && VOICES[k].guitar),
     get voice() { return current; },
     // Switch sound. For the recorded piano this loads the recordings first (resolves false if they aren't installed).
     async setVoice(key, onProgress) {

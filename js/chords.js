@@ -25,6 +25,7 @@
     ['maj9', 'major 9th', [0, 2, 4, 7, 11]],
     ['m9', 'minor 9th', [0, 2, 3, 7, 10]],
   ];
+  P.CHORD_TEMPLATES = TEMPLATES; // also used to read chord names like "Am7" in chord sheets
   const SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
   const INVERSION = { 1: '1st inversion', 2: '2nd inversion', 3: '3rd inversion' };

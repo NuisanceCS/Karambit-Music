@@ -45,6 +45,7 @@
     const keySigs = [];
     let copyright = '';
     const tracks = [];
+    const chProgram = new Array(16).fill(0); // General MIDI program per channel (0 = piano)
 
     for (let t = 0; t < ntrks && pos + 8 <= u8.length; t++) {
       const id = str(4);
@@ -79,6 +80,7 @@
         const ch = status & 0x0f;
         const d1 = u8[pos++];
         const d2 = type === 0xc0 || type === 0xd0 ? 0 : u8[pos++];
+        if (type === 0xc0) chProgram[ch] = d1; // the instrument (General MIDI program) on this channel
         if (ch === 9) continue; // drums
         const key = ch * 128 + d1;
         if (type === 0x90 && d2 > 0) {
@@ -188,6 +190,9 @@
       console.warn('Could not write sheet music for this MIDI file:', e);
     }
     const song = { title: (tracks[0] && tracks[0].name) || '', notes, bars, info, tempoMap };
+    // Mostly guitar sounds (General MIDI 24-31), or tracks named for a guitar: a guitar song
+    const all = tracks.flatMap((tr) => tr.notes.filter((n) => n.ch !== 9).map((n) => ({ gtr: chProgram[n.ch] >= 24 && chProgram[n.ch] <= 31, named: /guitar|gtr/i.test(tr.name || '') })));
+    if (all.length && all.filter((x) => x.gtr || x.named).length >= all.length * 0.6) song.guitar = { tuning: null, tab: false };
     if (!sheet) return Object.assign(song, lyricsOut(syllables));
     Object.assign(song, { xml: sheet.xml, measures: sheet.measures, autoSheet: true });
     song.staffMap = sheet.staffCount === 2 ? [{ part: 0, staff: 1 }, { part: 0, staff: 2 }] : [{ part: 0, staff: 1 }];
@@ -414,6 +419,7 @@
     const parts = partEls.map((partEl) => {
       let divisions = 1;
       let staves = 1;
+      let tuning = null; // a guitar part's open strings (MIDI, lowest string first), from its tab staff
       const measures = kids(partEl, 'measure').map((m) => {
         const notes = [];
         const tempos = [];
@@ -427,6 +433,18 @@
             case 'attributes':
               divisions = kidNum(el, 'divisions', divisions);
               staves = Math.max(staves, kidNum(el, 'staves', 1));
+              for (const sd of kids(el, 'staff-details')) {
+                const st = kids(sd, 'staff-tuning');
+                if (st.length < 4) continue;
+                const t = [];
+                for (const x of st) {
+                  const line = parseInt(x.getAttribute('line'), 10);
+                  const stp = (kid(x, 'tuning-step') || {}).textContent;
+                  if (!(line > 0) || !(stp in STEP)) continue;
+                  t[line - 1] = (kidNum(x, 'tuning-octave', 3) + 1) * 12 + STEP[stp] + Math.round(kidNum(x, 'tuning-alter', 0));
+                }
+                if (t.length >= 4 && t.every((v) => v > 0)) tuning = t;
+              }
               break;
             case 'backup':
               cursor -= kidNum(el, 'duration', 0);
@@ -491,7 +509,10 @@
                 const alter = kidNum(pitch, 'alter', 0);
                 const octave = kidNum(pitch, 'octave', 4);
                 const ties = kids(el, 'tie').map((t) => t.getAttribute('type'));
+                const tech = kid(kid(el, 'notations') || el, 'technical');
+                const str = tech ? kidNum(tech, 'string', 0) : 0, fret = tech && kid(tech, 'fret') ? kidNum(tech, 'fret', -1) : -1;
                 notes.push({
+                  str: str > 0 && fret >= 0 ? str : undefined, fret: str > 0 && fret >= 0 ? fret : undefined,
                   q: start / divisions,
                   durQ: dur / divisions,
                   midi: (octave + 1) * 12 + STEP[step] + Math.round(alter),
@@ -508,7 +529,7 @@
         }
         return { notes, tempos, lyrics, heads, rests, lenQ: maxCursor / divisions, barlines };
       });
-      return { measures, staves };
+      return { measures, staves, tuning, name: (partEl.ownerDocument.querySelector(`score-part[id="${partEl.getAttribute('id')}"] part-name`) || {}).textContent || '' };
     });
 
     // Pass 2: work out the order measures are played in (repeats and 1st/2nd endings), using the first part.
@@ -571,7 +592,7 @@
           if (part.staves >= 2) hand = nt.staff >= 2 ? 'L' : 'R';
           else if (totalParts === 1) hand = 'R';
           else hand = null; // decided below by the part's average pitch
-          const note = { q: absQ, durQ: nt.durQ, midi: nt.midi, name: nt.name, hand, part: pi };
+          const note = { q: absQ, durQ: nt.durQ, midi: nt.midi, name: nt.name, hand, part: pi, str: nt.str, fret: nt.fret };
           notesQ.push(note);
           if (nt.tieStart) openTies.set(key, note);
           else openTies.delete(key);
@@ -611,12 +632,19 @@
       .filter((x) => x.durQ > 0)
       .map((x) => {
         const start = toSec(x.q);
-        return { midi: x.midi, name: x.name, start, dur: Math.max(0.05, toSec(x.q + x.durQ) - start), hand: x.hand, vel: 80 };
+        const n = { midi: x.midi, name: x.name, start, dur: Math.max(0.05, toSec(x.q + x.durQ) - start), hand: x.hand, vel: 80 };
+        if (x.str) { n.str = x.str; n.fret = x.fret; }
+        return n;
       });
     // "measures" ties song time to the written score, so the sheet view can follow along (repeats included).
     const measures = placed.map((p) => ({ index: p.mi, start: toSec(p.q), end: toSec(p.q + p.len), lenQ: p.len }));
     const tempoMap = temposQ.length ? segs.map((sg) => ({ t: sg.sec, bpm: sg.bpm })) : [];
     const song = { title: title.trim(), notes, bars: barsQ.map(toSec), measures, xml: text, info: xmlInfo(doc, partEls, temposQ, notes), tempoMap };
+    // A guitar score: a tab staff (strings and frets), or a part named for a guitar
+    const tabPart = parts.find((p) => p.tuning);
+    if (tabPart || notes.some((n) => n.str) || parts.some((p) => /guitar|gtr|ukulele|banjo/i.test(p.name))) {
+      song.guitar = { tuning: tabPart ? tabPart.tuning.slice() : null, tab: notes.some((n) => n.str) };
+    }
 
     // Lyrics as items tied to the score (bar mi, beat q, staff g, verse), so they can be edited.
     let base = 0;

@@ -177,9 +177,17 @@
       const big = txt > 1; // video frames: a slightly bigger lyrics bar
       // (while the lyrics editor is open the bar always shows, even for a song with no words yet; and in the app
       // it stays for any song whose words can be edited, so the Edit lyrics button keeps its place)
-      const editable = !inVideo && S.song && S.song.applyLyrics && /^lib:/.test(S.songKey || '') && P.Sheet && P.Sheet.ready;
+      const editable = !inVideo && S.instrument !== 'guitar' && S.song && S.song.applyLyrics && /^lib:/.test(S.songKey || '') && P.Sheet && P.Sheet.ready;
       const hasLyrics = lyricsOk && S.song && (S.lyricEditing || (S.opts.lyrics !== false && (editable || (S.song.lyrics && S.song.lyrics.length))));
       barH = hasLyrics ? Math.round(LYR_H * ui * (big ? 1.2 : 1)) : 0;
+      if (S.instrument === 'guitar' && S.gtr && P.GuitarView) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = '#12141b';
+        ctx.fillRect(0, 0, W, H);
+        P.GuitarView.draw(ctx, S, nowMs, { W, H, ui, txt, barH, inVideo });
+        if (barH) drawLyrics(S, H - barH, big);
+        return;
+      }
       if (!geo || geo.lo !== S.range.lo || geo.hi !== S.range.hi || geo.W !== W || geo.H !== H || geo.barTop !== H - barH) geo = layout(S.range.lo, S.range.hi);
       const { keys, kbTop, kbH, barTop } = geo;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

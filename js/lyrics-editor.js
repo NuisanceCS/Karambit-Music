@@ -302,7 +302,7 @@
   // the Edit lyrics button sits at the left of the lyrics bar (or just above the keyboard when there's no bar)
   function placeButton() {
     const btn = $('lyrEditBtn');
-    const show = canEdit() && P.Sheet.ready;
+    const show = canEdit() && P.Sheet.ready && S.instrument !== 'guitar';
     if (btn.hidden === show) btn.hidden = !show;
     if (!show) return;
     const g = P.Renderer.geometry;

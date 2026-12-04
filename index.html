@@ -25,7 +25,16 @@
     <button id="theoryBtn" class="tb-btn icon" title="Music theory: your song, scales, chords, rhythm and practice">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
     </button>
-    <input id="fileInput" type="file" accept=".mxl,.musicxml,.xml,.mid,.midi,.pdf,.png,.jpg,.jpeg" multiple hidden>
+    <button id="scoreBtn" class="tb-btn icon" title="The whole song on one page: the full tab or sheet music. Click anywhere on it to play from there">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 10h8M8 13h8M8 17h5"/></svg>
+    </button>
+    <input id="fileInput" type="file" accept=".mxl,.musicxml,.xml,.mid,.midi,.txt,.cho,.chopro,.chordpro,.crd,.pro,.gp,.gp3,.gp4,.gp5,.gpx,.pdf,.png,.jpg,.jpeg" multiple hidden>
+    <div id="instSeg" class="seg inst-seg" role="radiogroup" aria-label="Instrument">
+      <button data-v="piano" role="radio" title="Piano: your piano songs and the keyboard">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v8M12 5v8M16 5v8M8 13v6M12 13v6M16 13v6"/></svg>Piano</button>
+      <button data-v="guitar" role="radio" title="Guitar: your guitar songs and the fretboard">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 10l6-6M18 2l4 4"/><path d="M14.5 9.5a4 4 0 0 0-5.2-.3L8 10.3a3.2 3.2 0 0 0-3.9 1.1 3.5 3.5 0 0 0 .6 4.6l3.3 3.3a3.5 3.5 0 0 0 4.6.6 3.2 3.2 0 0 0 1.1-3.9l1.1-1.3a4 4 0 0 0-.3-5.2z"/><circle cx="10" cy="14" r="1.2"/></svg>Guitar</button>
+    </div>
   </div>
 
   <span class="tb-sep"></span>
@@ -53,6 +62,12 @@
     <button data-v="L" role="radio" title="Practise the left hand (orange)"><i class="dot l"></i>Left</button>
   </div>
 
+  <div id="gViewSeg" class="seg" role="radiogroup" aria-label="Guitar view" hidden>
+    <button data-v="notes" role="radio" title="Notes fall onto the fretboard: play them where they land">Notes</button>
+    <button data-v="chords" role="radio" title="The song's chords: chord boxes, the strum pattern and the shape on the neck">Chords</button>
+  </div>
+  <select id="partSel" class="part-sel" hidden title="Which part of the song to play: the file has several (lead, rhythm, bass...)" aria-label="Part"></select>
+
   <label class="speed" title="Practice speed. Double-click to go back to 100%">
     <span>Speed</span>
     <input id="tempo" type="range" min="25" max="150" step="5" value="100">
@@ -62,6 +77,10 @@
   <span class="tb-sep"></span>
 
   <div class="tb-group tools">
+    <button id="gtrBtn" class="tb-btn tool gtr-btn" hidden title="Guitar setup: tuning, capo, plugging in, hearing yourself and the tuner">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4v16M10 4v16M15 4v16M20 4v16"/><path d="M3 9h19M3 15h19"/></svg>
+      <span class="lbl" id="gtrLbl">Standard</span>
+    </button>
     <button id="fitBtn" class="tb-btn tool" title="Fit the keyboard to this song (its lowest to highest note, plus 3 keys either side). Click again for all 88 keys">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h5M5.5 9.5 8 12l-2.5 2.5M21 12h-5M18.5 9.5 16 12l2.5 2.5"/><path d="M12 5v14"/></svg>
       <span class="lbl">Fit</span>
@@ -118,6 +137,8 @@
 
 <section id="sheetWrap" class="sheet-wrap">
   <div id="sheet" class="sheet"></div>
+  <canvas id="tabStrip" class="tab-strip" hidden></canvas>
+  <div id="atStrip" class="at-strip" hidden></div>
   <div class="playhead"></div>
   <div id="sheetMsg" class="sheet-msg"></div>
 </section>
@@ -157,8 +178,8 @@
     <span class="row sound-row"><select id="optSound"></select><button id="soundTry" title="Hear this sound">Try</button></span>
   </label>
   <p id="soundNote" class="hint"></p>
-  <label><input type="checkbox" id="optNames" checked> Show note names</label>
-  <label><input type="checkbox" id="optOther"> Play the other hand for me</label>
+  <label><input type="checkbox" id="optNames" checked> <span id="optNamesLbl">Show note names</span></label>
+  <label id="optOtherRow"><input type="checkbox" id="optOther"> Play the other hand for me</label>
   <label><input type="checkbox" id="optMySound" checked> Make a sound when I use computer keys</label>
   <label><input type="checkbox" id="optOctave"> Accept any octave (easier)</label>
   <label><input type="checkbox" id="optChords" checked> Show chord names</label>
@@ -175,6 +196,30 @@
   <button id="midiBtn">Connect a MIDI keyboard</button>
   <p class="hint">Computer keys: A W S E D F T G Y H U J K play C to C. Z and X move down or up an octave.</p>
   <button id="settingsClose">Done</button>
+</div>
+
+<div id="scorePage" class="score-page hidden">
+  <div class="sp-head">
+    <span class="sp-hint">Click anywhere in the music to play from there</span>
+    <span class="spacer"></span>
+    <select id="spPart" class="part-sel" hidden aria-label="Part" title="Which part of the song to show and play"></select>
+    <div id="spTabMode" class="seg" hidden role="radiogroup" aria-label="Show">
+      <button data-v="tab" role="radio" title="Tab only, with the rhythm under it">Tab</button>
+      <button data-v="notes" role="radio" title="Sheet music above the tab">Notes + tab</button>
+    </div>
+    <div class="seg sp-zoom" aria-label="Size">
+      <button id="spZoomDown" title="Smaller" aria-label="Smaller">−</button><button id="spZoomOut" title="Back to normal size">100%</button><button id="spZoomIn" title="Bigger" aria-label="Bigger">+</button>
+    </div>
+    <button id="spClose">Close</button>
+  </div>
+  <p id="spMsg" class="sp-msg"></p>
+  <div id="spWrap" class="sp-wrap" hidden>
+    <div id="spBoxes" class="sp-boxes"></div>
+    <div id="spBarHl" class="sp-bar-hl" hidden></div>
+    <div id="spScore" class="sp-score"></div>
+    <div id="spCursor" class="sp-cursor" hidden></div>
+  </div>
+  <div id="spChords" class="sp-chords" hidden></div>
 </div>
 
 <div id="theory" class="theory hidden">
@@ -195,8 +240,14 @@
   <div class="lib-inner">
     <div class="lib-head">
       <div>
-        <h2>Your songs</h2>
-        <p class="hint">Import MusicXML (.mxl, .musicxml) or MIDI (.mid) once and it stays here: Karambit keeps its own copy, so you can delete the downloaded file afterwards. You can also drag files onto this window.</p>
+        <div class="lib-title-row">
+          <h2 id="libHeading">Your songs</h2>
+          <div id="libInst" class="seg lib-inst" role="radiogroup" aria-label="Piano or guitar songs">
+            <button data-v="piano" role="radio">Piano songs</button>
+            <button data-v="guitar" role="radio">Guitar songs</button>
+          </div>
+        </div>
+        <p id="libHint" class="hint">Import MusicXML (.mxl, .musicxml) or MIDI (.mid) once and it stays here: Karambit keeps its own copy, so you can delete the downloaded file afterwards. You can also drag files onto this window.</p>
       </div>
       <div class="row">
         <button id="importBtn" class="primary">Import songs</button>
@@ -230,10 +281,14 @@
       </section>
     </div>
 
-    <h2 class="lib-sub">Practice songs</h2>
+    <h2 id="libDemosHead" class="lib-sub">Practice songs</h2>
     <div id="libDemos" class="lib-list"></div>
 
-    <div class="lib-tips">
+    <div class="lib-tips gtr-only">
+      <p><b>How it works:</b> pick a song and click <b>Mic off</b> (top right) to turn listening on. A plugged-in guitar works too: choose its input in <b>Guitar setup</b> (the strings button), which also has the tuner. In <b>Wait for me</b> mode the song pauses until you play the notes landing on the fretboard; in <b>Chords</b> view strum the chord shown and it moves on once most strings ring.</p>
+      <p>Chord sheets: save chords-over-words from a chord site as a .txt file (or a ChordPro .cho file) and import it. Tabs: import Guitar Pro files (.gp, .gpx, .gp5, .gp4, .gp3) or MusicXML: they keep the string and fret of every note. If a file has several parts (lead, rhythm, bass), you choose which to learn.</p>
+    </div>
+    <div class="lib-tips piano-only">
       <p><b>How it works:</b> pick a song, click <b>Mic off</b> (top right) to turn listening on, and put the laptop near your piano. In <b>Wait for me</b> mode the song pauses until you play the glowing keys. Blue is your right hand and orange your left.</p>
       <p>Only have a PDF or a photo of the music? Turn it into MusicXML with the free app <a href="https://github.com/Audiveris/audiveris/releases" target="_blank" rel="noopener">Audiveris</a>, then import the .mxl file. Many songs on musescore.com can also be downloaded as MusicXML.</p>
     </div>
@@ -241,6 +296,68 @@
 </div>
 
 <div id="infoPanel" class="panel info-panel" hidden></div>
+<div id="gtrPanel" class="panel gtr-panel" hidden>
+  <div class="gp-head"><h3>Guitar</h3><button id="gpClose">Done</button></div>
+
+  <section>
+    <h4>Tuning</h4>
+    <div class="gp-row">
+      <select id="gpTuning" aria-label="Tuning"></select>
+      <span class="gp-capo" title="Capo: chord names mean the shape you hold behind it, the way chord sheets write them">Capo
+        <button id="gpCapoDown" aria-label="Capo down a fret">−</button><b id="gpCapo">0</b><button id="gpCapoUp" aria-label="Capo up a fret">+</button>
+      </span>
+    </div>
+    <div id="gpStrings" class="gp-strings" aria-label="Each string's note, lowest first"></div>
+    <p id="gpTuneNote" class="hint"></p>
+  </section>
+
+  <section>
+    <h4>Neck and strumming</h4>
+    <div class="gp-row"><span>Frets on the neck</span>
+      <div id="gpFrets" class="seg"><button data-v="19">19</button><button data-v="21">21</button><button data-v="22">22</button><button data-v="24">24</button></div>
+    </div>
+    <label class="gp-row"><span>Strum pattern</span><select id="gpPattern"></select></label>
+  </section>
+
+  <section>
+    <h4>Listen to</h4>
+    <div class="gp-row">
+      <select id="gpDevice" aria-label="Input device"></select>
+      <div id="gpChan" class="seg" aria-label="Input"><button data-v="both">Both</button><button data-v="1">Input 1</button><button data-v="2">Input 2</button></div>
+    </div>
+    <div class="gp-meters">
+      <span>Input 1</span><span class="gp-meter"><i id="gpMeter1"></i></span><span id="gpMeter1Lbl" class="gp-ml"></span>
+      <span>Input 2</span><span class="gp-meter"><i id="gpMeter2"></i></span><span id="gpMeter2Lbl" class="gp-ml"></span>
+    </div>
+    <p id="gpDevNote" class="hint">Plugged in through an audio interface (Focusrite, iRig, Behringer…) or a USB guitar cable? Pick it here, then the input the guitar is in. Strum hard: the bar should reach the yellow but not the end; if it doesn't, turn up the gain knob on the interface.</p>
+  </section>
+
+  <section>
+    <h4>Hearing yourself</h4>
+    <label class="gp-choice"><input type="radio" name="gpMon" id="gpMonOff"><span><b>Not through Karambit</b><br><small>An acoustic guitar, or headphones in the interface with its "direct monitor" on: no delay at all.</small></span></label>
+    <label class="gp-choice"><input type="radio" name="gpMon" id="gpMonOn"><span><b>Play my guitar through Karambit</b><br><small>For a cable or interface with no monitor of its own. Use headphones; there's a small delay.</small></span></label>
+    <div id="gpMonRow" class="gp-row">
+      <div id="gpTone" class="seg" aria-label="Tone"><button data-v="clean">Clean</button><button data-v="crunch">Crunch</button><button data-v="drive">Drive</button></div>
+      <input id="gpMonVol" type="range" min="0" max="100" step="1" aria-label="Guitar volume" title="Guitar volume">
+    </div>
+  </section>
+
+  <section>
+    <h4>Timing</h4>
+    <label class="gp-row gp-lat"><span>Play-along timing</span><input id="gpLatency" type="range" min="-150" max="150" step="5"><output id="gpLatencyOut">0 ms</output></label>
+    <p class="hint">If notes you play on time count as late in <b>Play along</b>, move this right (left if they count as early).</p>
+  </section>
+
+  <section>
+    <h4>Tuner</h4>
+    <div class="gp-tuner">
+      <div class="gp-note"><b id="gpNote">–</b><small id="gpHz">play one string</small></div>
+      <div class="gp-dial"><div id="gpTicks" class="gp-ticks"></div><i id="gpNeedle" class="gp-needle"></i><span class="gp-flat">flat</span><span id="gpCents" class="gp-cents"></span><span class="gp-sharp">sharp</span></div>
+    </div>
+    <div id="gpTuneStrings" class="gp-tune-strings"></div>
+    <p id="gpTunerNote" class="hint">The tuner listens while this panel is open. Click a string to hear its note.</p>
+  </section>
+</div>
 
 <div id="calib" class="modal" hidden>
   <div class="modal-box">
@@ -300,19 +417,25 @@
 </div>
 
 <div id="toast" class="toast" hidden></div>
-<div id="drop" class="drop" hidden>Drop your sheet music file</div>
+<div id="drop" class="drop" hidden>Drop your song file</div>
 
 <script src="lib/opensheetmusicdisplay.min.js"></script>
 <script src="js/parsers.js"></script>
 <script src="js/midi2xml.js"></script>
 <script src="js/chords.js"></script>
+<script src="js/guitar.js"></script>
+<script src="lib/alphaTab.min.js"></script>
+<script src="js/guitarpro.js"></script>
 <script src="js/demo.js"></script>
 <script src="js/library.js"></script>
 <script src="js/synth.js"></script>
 <script src="js/input.js"></script>
 <script src="js/sheet.js"></script>
 <script src="js/renderer.js"></script>
+<script src="js/guitar-view.js"></script>
+<script src="js/score-view.js"></script>
 <script src="js/app.js"></script>
+<script src="js/guitar-panel.js"></script>
 <script src="js/lyrics-editor.js"></script>
 <script src="js/theory.js"></script>
 <script src="js/theory-song.js"></script>

@@ -621,3 +621,117 @@ p.th-dim { margin: 4px 0 12px; }
 .th-ans.good { border-color: var(--good) !important; background: rgba(61, 220, 132, 0.12); }
 .th-ans.bad { border-color: var(--bad) !important; background: rgba(255, 92, 92, 0.12); }
 .th-ear .th-stats { margin: 0; }
+
+/* ---------- Guitar ---------- */
+.inst-seg svg { width: 16px; height: 16px; }
+.inst-seg button[data-v="guitar"].on { color: #ffd48a; }
+.tab-strip { display: block; width: 100%; height: 100%; }
+body.guitar .sheet-wrap { background: #f6f1e6; }
+body.guitar .sheet-wrap .playhead { background: #e0703a; }
+.lib-title-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 4px; }
+.lib-title-row h2 { margin: 0; }
+.lib-inst button { height: 26px; font-size: 12.5px; }
+.lib-row .badge.gtr { background: #3a3220; color: #ffd48a; }
+.lib-row .badge.gtr.chords { background: #20352b; color: #8be0b1; }
+.gtr-btn .lbl { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.gtr-panel { width: 400px; max-height: calc(100vh - 70px); overflow-y: auto; padding: 0; }
+.gtr-panel .gp-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.gtr-panel .gp-head h3 { margin: 0; font-size: 16px; }
+.gtr-panel section { padding: 12px 16px 14px; border-top: 1px solid #262a36; }
+.gtr-panel section:first-of-type { border-top: none; }
+.gtr-panel h4 { margin: 0 0 9px; font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+.gtr-panel .hint { margin: 8px 0 0; }
+.gtr-panel .hint:empty { display: none; }
+.gtr-panel label.gp-row, .gp-row { display: flex; align-items: center; gap: 10px; margin: 8px 0 0; font-size: 13px; }
+.gp-row:first-of-type { margin-top: 0; }
+.gp-row > span:first-child { flex: 1; }
+.gp-row select { min-width: 0; }
+#gpTuning, #gpDevice { flex: 1; }
+#gpPattern { flex: 1.3; }
+.gp-capo { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.gp-capo button { width: 26px; height: 28px; padding: 0; }
+.gp-capo b { min-width: 18px; text-align: center; color: var(--text); font-size: 14px; }
+.gp-strings { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 5px; margin-top: 10px; }
+.gp-str { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 0; border-radius: 8px; background: #151820; border: 1px solid #272b37; }
+.gp-str b { font-size: 15px; line-height: 18px; }
+.gp-str small { font-size: 10.5px; color: var(--muted); }
+.gp-str button { width: 100%; height: 16px; padding: 0; border: none; background: transparent; color: #6b7282; font-size: 9px; line-height: 16px; }
+.gp-str button:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+.gp-meters { display: grid; grid-template-columns: 52px 1fr 62px; gap: 7px 10px; align-items: center; margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+.gp-meter { height: 9px; border-radius: 5px; background: #0e1016; border: 1px solid #22262f; overflow: hidden; }
+.gp-meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #3ddc84 0, #3ddc84 280px, #ffc24d 330px, #ff5c5c 360px); background-size: 360px 100%; transition: width 60ms linear; }
+.gp-ml { font-size: 12px; }
+.gp-ml.good { color: var(--good); }
+.gp-ml.bad { color: var(--bad); }
+.gtr-panel label.gp-choice { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 7px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); cursor: pointer; line-height: 1.35; }
+.gtr-panel label.gp-choice:has(input:checked) { border-color: var(--right); background: rgba(79, 157, 255, 0.10); }
+.gp-choice input { margin: 3px 0 0; accent-color: var(--right); }
+.gp-choice small { font-size: 12px; color: var(--muted); }
+#gpMonRow { margin-top: 4px; }
+#gpMonRow.off { opacity: 0.4; pointer-events: none; }
+#gpMonVol { flex: 1; accent-color: var(--right); }
+.gp-lat input { flex: 1.2; accent-color: var(--right); }
+.gp-lat output { min-width: 56px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.gp-tuner { display: flex; align-items: center; gap: 16px; }
+.gp-note { width: 82px; flex: none; text-align: center; }
+.gp-note b { display: block; font-size: 44px; line-height: 50px; font-weight: 700; color: #ffc24d; }
+.gp-note b.ok { color: var(--good); }
+.gp-note b.idle { color: #5d6475; }
+.gp-note small { font-size: 11.5px; color: var(--muted); }
+.gp-dial { position: relative; flex: 1; height: 62px; }
+.gp-ticks i { position: absolute; bottom: 16px; width: 2px; height: 20px; margin-left: -1px; background: #3a4052; }
+.gp-ticks i.small { height: 12px; }
+.gp-ticks i.mid { height: 34px; background: var(--good); }
+.gp-needle { position: absolute; bottom: 16px; left: 50%; width: 4px; height: 44px; margin-left: -2px; border-radius: 2px; background: #ffc24d; box-shadow: 0 0 10px rgba(255, 194, 77, 0.8); transition: left 60ms linear; }
+.gp-needle.ok { background: var(--good); box-shadow: 0 0 10px rgba(61, 220, 132, 0.8); }
+.gp-flat, .gp-sharp, .gp-cents { position: absolute; bottom: 0; font-size: 11px; color: #7d8496; }
+.gp-flat { left: 0; }
+.gp-sharp { right: 0; }
+.gp-cents { left: 50%; width: 120px; margin-left: -60px; text-align: center; color: #ffc24d; }
+.gp-cents.ok { color: var(--good); }
+.gp-tune-strings { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 6px; margin-top: 12px; }
+.gp-tune-strings button { display: flex; flex-direction: column; align-items: center; padding: 5px 0; line-height: 1.2; }
+.gp-tune-strings b { font-size: 14px; }
+.gp-tune-strings small { font-size: 10.5px; color: var(--muted); }
+.gp-tune-strings button.now { border-color: #ffc24d; color: #ffc24d; }
+.gp-tune-strings button.ok { color: var(--good); }
+.gp-tune-strings button.ok small::after { content: ' ✓'; }
+body:not(.guitar) .gtr-only, body.guitar .piano-only { display: none; }
+.part-sel { height: 32px; max-width: 170px; padding: 0 8px; background: #0e1016; border-color: #272b37; border-radius: 9px; color: var(--text); }
+
+/* ---------- Score page: the whole tab or sheet on one page ---------- */
+.score-page { position: fixed; left: 0; right: 0; bottom: 0; top: var(--toolbar-h, 52px); z-index: 31; background: var(--bg); overflow-y: scroll; overflow-x: hidden; }
+.score-page.hidden { display: none; }
+.sp-head { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 10px 20px; background: rgba(18, 20, 27, 0.94); backdrop-filter: blur(6px); border-bottom: 1px solid #22262f; }
+.sp-head .spacer { flex: 1; }
+.sp-hint { font-size: 12.5px; color: var(--muted); }
+.sp-zoom button { min-width: 30px; justify-content: center; padding: 0 8px; }
+.sp-msg { margin: 40px auto; max-width: 560px; text-align: center; color: var(--muted); font-size: 14px; }
+.sp-msg:empty { display: none; }
+.sp-wrap { position: relative; max-width: 1500px; margin: 0 auto; padding: 0 12px 60px; cursor: pointer; }
+.sp-boxes { position: absolute; inset: 0; pointer-events: none; }
+.sp-box { position: absolute; background: #1a1d26; border: 1px solid #2a2f3c; border-radius: 14px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); }
+.sp-score { position: relative; z-index: 1; }
+.sp-score .at-surface { cursor: pointer; }
+.sp-bar-hl { position: absolute; left: 0; top: 0; z-index: 0; background: rgba(79, 157, 255, 0.10); border-radius: 6px; pointer-events: none; }
+.sp-cursor { position: absolute; left: 0; top: 0; z-index: 2; width: 3px; border-radius: 2px; background: var(--right); box-shadow: 0 0 10px rgba(79, 157, 255, 0.7); pointer-events: none; }
+/* chord sheets as a chord chart */
+.sp-chords { max-width: 980px; margin: 0 auto; padding: 18px 24px 60px; }
+.sc-head { text-align: center; margin: 10px 0 22px; }
+.sc-head h2 { margin: 0; font-size: 24px; }
+.sc-head p { margin: 4px 0 0; color: var(--muted); }
+.sc-box { background: #1a1d26; border: 1px solid #2a2f3c; border-radius: 14px; padding: 14px 20px 16px; margin-bottom: 14px; }
+.sc-box h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.7px; }
+.sc-row { line-height: 1.25; font-size: 17px; margin: 6px 0 10px; white-space: pre-wrap; }
+.sc-row.sc-only { display: flex; flex-wrap: wrap; gap: 10px; white-space: normal; }
+.sc-w { display: inline-flex; flex-direction: column; vertical-align: bottom; }
+.sc-chs { min-height: 22px; display: flex; gap: 6px; }
+.sc-ch { font-size: 15px; font-weight: 700; color: #ffb36b; cursor: pointer; border-radius: 5px; padding: 0 3px; margin-left: -3px; }
+.sc-only .sc-ch { font-size: 17px; padding: 4px 12px; margin: 0; background: #242834; border: 1px solid var(--line); border-radius: 8px; }
+.sc-ch:hover, .sc-syl:hover { background: rgba(79, 157, 255, 0.16); }
+.sc-ch.now { background: var(--right); color: #08111f; }
+.sc-syl { cursor: pointer; border-radius: 4px; }
+.sc-syl.now { color: #9cc4ff; }
+/* the guitar tab strip drawn by alphaTab */
+.at-strip { position: absolute; left: 0; top: 0; width: 100%; min-height: 20px; transform-origin: 0 0; will-change: transform; }

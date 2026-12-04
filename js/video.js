@@ -74,7 +74,7 @@
   // The sheet strip's share of the video's height
   const SHEET_SIZES = { small: 0.14, medium: 0.19, large: 0.24 };
   async function sheetStrip(W, H, s, size) {
-    const snap = P.Sheet.snapshot();
+    const snap = P.state.instrument === 'guitar' ? null : P.Sheet.snapshot();
     if (!snap || !snap.width || !snap.height) return null;
     const img = await loadImage(snap.markup);
     // Find the rows that actually have ink (the SVG's own box includes empty space)
@@ -131,8 +131,13 @@
       range: { lo: 21, hi: 108 }, tempo: pl.tempo, time: pl.tStart, mode: 'listen', waiting: false,
       song: { ...song, notes }, currentStep: null,
       opts: { names: cfg.names, chords: cfg.chords, lyrics: true }, chords: cfg.chords ? cfg.chordList : null,
-      keyFx: new Map(), held: new Map(), isActive: () => true,
+      keyFx: new Map(), held: new Map(), isActive: () => true, steps: [], stepIdx: 0, strumTimes: [],
     };
+    // a guitar song is filmed on the fretboard, as set up in the app (tuning, capo, notes or chords view)
+    if (P.state.instrument === 'guitar' && P.state.gtr) {
+      Object.assign(VS, { instrument: 'guitar', gtr: { ...P.state.gtr }, range: { ...P.state.range } });
+      Object.assign(VS.opts, { numerals: P.state.opts.numerals, glow: P.state.opts.glow, fit: P.state.opts.fit });
+    }
     const playheadX = W * 0.3;
 
     function drawBase(t, v) {
@@ -518,7 +523,7 @@
     const S = P.state;
     if (!S.song) { P.app.showToast('Open a song first, then export it as a video.', 4000); return; }
     if (S.playing) P.app.togglePlay();
-    const hasSheet = !!P.Sheet.snapshot();
+    const hasSheet = S.instrument !== 'guitar' && !!P.Sheet.snapshot();
     $('vxTitle').value = defaultTitle(S.song);
     const i = S.song.info || {};
     $('vxSubtitle').value = i.composer || i.arranger || '';

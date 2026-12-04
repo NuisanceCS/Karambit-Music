@@ -20,7 +20,14 @@
     stats: { hits: 0, wrong: 0, missed: 0 },
     markers: [],       // saved spots to jump back to (song seconds)
     chords: [],        // chord changes in the song, for the labels next to falling notes
-    opts: { names: true, chords: true, other: false, mySound: true, octave: false, fit: false, sheet: true, sens: 5, sound: 'grand', lyrics: true, volume: 100, muted: false, sheetScale: 1, sheetMin: false, libSort: 'added', numerals: true, glow: true },
+    opts: { names: true, chords: true, other: false, mySound: true, octave: false, fit: false, sheet: true, sens: 5, sound: 'grand', lyrics: true, volume: 100, muted: false, sheetScale: 1, sheetMin: false, libSort: 'added', numerals: true, glow: true,
+      // guitar: which instrument is out, its tuning, frets shown, sound, view, input and monitoring
+      instrument: 'piano', gTuning: null, gFrets: 22, gSound: 'acoustic', gView: 'notes', gPatterns: {}, gLatency: 0,
+      micDevice: '', micChannel: 'both', gMonitor: false, gTone: 'clean', gMonVol: 70 },
+    instrument: 'piano',
+    gtr: null,          // guitar settings for the open song: { tuning, capo, frets, view, pattern }
+    baseSong: null,     // the song as read from its file (S.song is the version for the instrument)
+    strumTimes: [],     // song times of recent strums (for the strum pattern's ticks)
     isActive: (n) => S.hands === 'both' || n.hand === S.hands,
     get currentStep() { return S.steps[S.stepIdx] || null; },
   };
@@ -29,26 +36,29 @@
   // ------------------------------------------------------------ settings persistence
   try { Object.assign(S.opts, JSON.parse(localStorage.getItem('keyfall.opts') || '{}')); } catch (e) {}
   S.opts.fit = false; // every song starts with the full keyboard
+  S.instrument = S.opts.instrument === 'guitar' ? 'guitar' : 'piano';
   if (!localStorage.getItem('keyfall.soundChosen')) S.opts.sound = 'grand'; // the recorded grand is the default until someone picks a sound
   const saveOpts = () => localStorage.setItem('keyfall.opts', JSON.stringify(S.opts));
 
   // ------------------------------------------------------------ song setup
-  async function loadSong(song, title, key) {
-    if (!song.notes.length) throw new Error('This file has no notes to play.');
-    song.notes.sort((a, b) => a.start - b.start || a.midi - b.midi);
+  // instrument: the library the song came from ('piano' | 'guitar'); Karambit switches to it
+  async function loadSong(song, title, key, instrument) {
     song.title = title || song.title || 'Untitled';
-    song.duration = Math.max(...song.notes.map((n) => n.start + n.dur));
-    song.maxDur = Math.max(...song.notes.map((n) => n.dur));
-    S.song = song;
-    S.songKey = key || 'song:' + song.title + ':' + song.notes.length;
-    S.musicKey = P.songKey(song); // the key the music is in (C major...), for the chord numbers
+    const prevInst = S.instrument;
+    if (instrument && instrument !== S.instrument) setInstrument(instrument, true);
+    const prev = [S.baseSong, S.songKey];
+    S.baseSong = song;
+    S.songKey = key || 'song:' + song.title + ':' + (song.notes.length || (song.chordList || []).length);
+    try {
+      setupSong(false);
+    } catch (err) {
+      [S.baseSong, S.songKey] = prev;
+      if (S.instrument !== prevInst) setInstrument(prevInst, true);
+      throw err;
+    }
     S.loop = { a: null, b: null };
     S.markers = loadMarkers();
     renderMarkers();
-    computeRange();
-    rebuildSteps();
-    buildChords();
-    restart();
     S.playing = false;
     $('songTitle').textContent = song.title;
     renderInfo();
@@ -56,19 +66,230 @@
     showLibrary(false);
     updateButtons();
     await loadSheet();
+    P.ScorePage.songChanged();
+  }
+
+  // The same note twice at the same moment (a guitar score's notation staff and tab staff, two parts in
+  // unison): keep one, preferring the copy that says which string and fret.
+  function dedupe(notes) {
+    const seen = new Map();
+    const out = [];
+    for (const n of notes) {
+      const k = Math.round(n.start * 100) + ':' + n.midi;
+      const had = seen.get(k);
+      if (had) { if (n.str && !had.str) out[out.indexOf(had)] = n, seen.set(k, n); continue; }
+      seen.set(k, n);
+      out.push(n);
+    }
+    return out;
+  }
+
+  // Guitar settings for the open song: its own (saved when changed), else what the file says, else the usual
+  const GTR_SONGS = 'keyfall.gtrSongs';
+  // each part of a Guitar Pro file keeps its own tuning, capo and view
+  const gtrKey = () => S.songKey + (S.baseSong && S.baseSong.gp ? '#' + S.baseSong.gp.part : '');
+  function guitarSettings(base) {
+    const saved = readJSON(GTR_SONGS, {})[gtrKey()] || {};
+    const std = P.Guitar.TUNINGS[0].notes;
+    const fileTuning = base.guitar && base.guitar.tuning;
+    const tuning = saved.tuning || fileTuning || S.opts.gTuning || std;
+    const beats = base.beats || parseInt((base.info && base.info.time) || '4', 10) || 4;
+    return {
+      tuning: tuning.slice(),
+      capo: saved.capo != null ? saved.capo : (base.guitar && base.guitar.capo) || 0,
+      frets: S.opts.gFrets || 22,
+      view: saved.view || (base.chordOnly ? 'chords' : base.guitar && base.guitar.tab ? 'notes' : S.opts.gView || 'notes'), // a tab opens on its notes
+      pattern: saved.pattern || S.opts.gPatterns[beats] || P.Guitar.patternsFor(beats)[0].id,
+      fromFile: !!fileTuning,
+    };
+  }
+  // Change guitar settings (tuning, capo, view, pattern for this song; frets for all songs) and redo the song
+  function setGuitar(ch) {
+    if (!S.gtr || !S.baseSong) return;
+    const all = readJSON(GTR_SONGS, {});
+    const mine = all[gtrKey()] || {};
+    for (const k of ['tuning', 'capo', 'view', 'pattern']) if (k in ch) mine[k] = ch[k];
+    all[gtrKey()] = mine;
+    localStorage.setItem(GTR_SONGS, JSON.stringify(all));
+    if ('tuning' in ch && !(S.baseSong.guitar && S.baseSong.guitar.tuning)) S.opts.gTuning = ch.tuning; // the usual tuning for songs that don't say
+    if ('frets' in ch) S.opts.gFrets = ch.frets;
+    if ('view' in ch) S.opts.gView = ch.view;
+    if ('pattern' in ch) { const b = P.GuitarView.beatAt(S, S.time).beats; S.opts.gPatterns[b] = ch.pattern; }
+    saveOpts();
+    const wasPlaying = S.playing;
+    try { setupSong(true); } catch (err) { showToast(esc(err.message), 6000); return; }
+    S.playing = wasPlaying;
+    loadSheet();
+    updateButtons();
+    renderInfo();
+    if (ch.view === 'chords' && S.gtr.view !== 'chords') showToast('This song is a single melody with no chords to strum, so it stays in the Notes view.', 4500);
+  }
+
+  // Make S.song, the version of the song for the instrument out now: for the guitar every note gets a
+  // string and fret (or the chords get their shapes). keepTime: stay at the same spot in the song.
+  function setupSong(keepTime) {
+    const base = S.baseSong;
+    const t = S.time;
+    let song;
+    base.notes = dedupe(base.notes || []);
+    if (S.instrument === 'guitar') {
+      S.gtr = guitarSettings(base);
+      if (S.gtr.view === 'chords' && !base.chordOnly) {
+        const notesVer = finishSong(P.Guitar.prepare(base, S.gtr, 'notes'), base);
+        const saved = [S.song, S.musicKey];
+        S.song = notesVer; S.musicKey = P.songKey(notesVer);
+        buildChords();
+        const detected = S.chords;
+        [S.song, S.musicKey] = saved;
+        song = P.Guitar.prepare(base, S.gtr, 'chords', detected);
+        if (!song.notes.length) {
+          song = notesVer;
+          S.gtr.view = 'notes';
+        }
+      } else song = P.Guitar.prepare(base, S.gtr, 'notes');
+    } else {
+      S.gtr = null;
+      song = base.chordOnly ? P.Guitar.prepare(base, { tuning: P.Guitar.TUNINGS[0].notes, capo: 0, frets: 22 }, 'notes') : base;
+    }
+    finishSong(song, base);
+    S.song = song;
+    S.musicKey = P.songKey(song); // the key the music is in (C major...), for the chord numbers
+    // with a capo, chord names are the shapes held behind it, so their numbers count from the key of the shapes
+    S.shapeKey = S.gtr && S.gtr.capo ? P.songKey({ notes: song.notes.map((n) => ({ midi: n.midi - S.gtr.capo, dur: n.dur })) }) : S.musicKey;
+    computeRange();
+    rebuildSteps();
+    buildChords();
+    if (song.chordList) for (const c of song.chordList) c.numeral = c.chord ? P.romanFor(c.chord, S.shapeKey || S.musicKey) : '';
+    S.strumTimes = [];
+    if (keepTime) seekTo(Math.min(t, song.duration));
+    else restart();
+    applyInstrumentUI();
+  }
+  // ------------------------------------------------------------ piano or guitar
+  // fromSong: switching because a song of the other instrument is being opened (it gets set up then)
+  function setInstrument(inst, fromSong) {
+    if (inst !== 'guitar') inst = 'piano';
+    if (inst === S.instrument) { applyInstrumentUI(); return; }
+    const prev = S.instrument;
+    S.instrument = S.opts.instrument = inst;
+    saveOpts();
+    if (S.baseSong && !fromSong) {
+      try {
+        const wasPlaying = S.playing;
+        setupSong(true);
+        S.playing = wasPlaying;
+      } catch (err) {
+        showToast(esc(err.message), 6000);
+        S.instrument = S.opts.instrument = prev;
+        saveOpts();
+        setupSong(true);
+      }
+      loadSheet();
+      renderInfo();
+    }
+    applyInstrumentUI();
+    fillSounds();
+    chooseSound(S.instrument === 'guitar' ? S.opts.gSound : S.opts.sound, false);
+    if (P.Input.mic.on) applyMonitor();
+    if (!$('library').classList.contains('hidden')) renderLibrary();
+    updateButtons();
+  }
+  function applyInstrumentUI() {
+    const gtr = S.instrument === 'guitar';
+    document.body.classList.toggle('guitar', gtr);
+    document.title = 'Karambit · ' + (gtr ? 'guitar' : 'piano') + ' practice';
+    for (const b of $('instSeg').children) { b.classList.toggle('on', b.dataset.v === S.instrument); b.setAttribute('aria-checked', b.dataset.v === S.instrument); }
+    $('handsSeg').hidden = gtr;
+    $('gViewSeg').hidden = !gtr;
+    $('gtrBtn').hidden = !gtr;
+    fillParts();
+    $('micBtn').title = gtr ? 'Listen to your guitar: a microphone, or the guitar plugged in (set it up with the Guitar button)' : 'Listen to your piano with the microphone';
+    $('fitBtn').title = gtr ? 'Show only the frets this song uses. Click again for the whole neck' : 'Fit the keyboard to this song (its lowest to highest note, plus 3 keys either side). Click again for all 88 keys';
+    $('optNamesLbl').textContent = gtr ? 'Show string names on the notes' : 'Show note names';
+    $('optOtherRow').hidden = gtr;
+    if (gtr && S.gtr) {
+      for (const b of $('gViewSeg').children) { b.classList.toggle('on', b.dataset.v === S.gtr.view); b.setAttribute('aria-checked', b.dataset.v === S.gtr.view); }
+      const name = P.Guitar.tuningName(S.gtr.tuning);
+      $('gtrLbl').textContent = (name === 'Custom' ? P.Guitar.tuningLetters(S.gtr.tuning) : name) + (S.gtr.capo ? ' · capo ' + S.gtr.capo : '');
+    } else if (gtr) $('gtrLbl').textContent = 'Guitar';
+    if (P.GuitarPanel) P.GuitarPanel.refresh();
+  }
+
+  // The part menu: a Guitar Pro file holds several parts (lead, rhythm, bass...); play any of them
+  function fillParts() {
+    const sel = $('partSel');
+    const gp = S.instrument === 'guitar' && S.baseSong && S.baseSong.gp;
+    sel.hidden = !(gp && gp.parts.length > 1);
+    if (sel.hidden) return;
+    sel.innerHTML = gp.parts.map((p) => `<option value="${p.index}">${esc(p.name)}${p.bass ? ' (bass)' : ''}</option>`).join('');
+    sel.value = String(gp.part);
+    if (P.ScorePage) P.ScorePage.fillParts();
+  }
+  async function setPart(index) {
+    const b = S.baseSong;
+    if (!b || !b.gp || !b.source || +index === b.gp.part) return;
+    const song = P.GuitarPro.read(b.source.bytes, +index);
+    const t = S.time, key = S.songKey;
+    if (/^lib:/.test(key)) P.Library.setTrack(key.slice(4), +index).catch((e) => console.error(e));
+    try { await loadSong(song, $('songTitle').textContent, key, 'guitar'); } catch (err) { showToast(esc(err.message), 6000); return; }
+    seekTo(Math.min(t, S.song.duration));
+    showToast('Now playing the ' + esc(b.gp.parts.find((p) => p.index === +index).name) + ' part.', 2500);
+  }
+
+  // ------------------------------------------------------------ microphone / plugged-in guitar
+  async function startMic() {
+    await P.Input.enableMic({ deviceId: S.opts.micDevice, channel: S.opts.micChannel });
+    $('micLbl').textContent = 'Listening';
+    $('micBtn').classList.add('on');
+    applyMonitor();
+  }
+  function stopMic() {
+    P.Input.disableMic();
+    $('micLbl').textContent = 'Mic off';
+    $('micBtn').classList.remove('on');
+    $('micMeter').firstElementChild.style.width = '0';
+  }
+  // Hearing a plugged-in guitar through Karambit (guitar only, when chosen)
+  function applyMonitor() {
+    P.Input.setMonitor(S.instrument === 'guitar' && S.opts.gMonitor ? { tone: S.opts.gTone, volume: S.opts.gMonVol } : null);
+  }
+
+  function finishSong(song, base) {
+    if (!song.notes.length) {
+      throw new Error(S.instrument === 'guitar'
+        ? (base.chordOnly ? "None of this sheet's chords could be found on the guitar." : "None of this song's notes fit on a guitar in this tuning.")
+        : 'This file has no notes to play.');
+    }
+    song.notes.sort((a, b) => a.start - b.start || a.midi - b.midi);
+    song.title = base.title;
+    song.duration = Math.max(...song.notes.map((n) => n.start + n.dur));
+    song.maxDur = Math.max(...song.notes.map((n) => n.dur));
+    return song;
   }
 
   // The sheet strip's size: drawn at sheetScale (dragging the bar under it), or tucked away (sheetMin)
   const SCALE_MIN = 0.35, SCALE_MAX = 1.6;
+  // the guitar tab keeps its own size (it is much shorter than sheet music, so it shrinks less)
+  const scaleKey = () => (S.instrument === 'guitar' ? 'tabScale' : 'sheetScale');
+  const scaleMin = () => (S.instrument === 'guitar' ? 0.7 : SCALE_MIN);
+  const sheetScaleNow = () => Math.max(scaleMin(), Math.min(SCALE_MAX, S.opts[scaleKey()] || 1));
+  // the tab strip's height: alphaTab's drawing of the file's tab, or Karambit's own
+  const tabNat = () => (!$('atStrip').hidden && P.AtStrip.ready ? P.AtStrip.naturalHeight() : P.TabStrip.naturalHeight(S));
   function sizeSheet() {
     const wrap = $('sheetWrap'), bar = $('sheetBar');
     const on = !!(S.opts.sheet && S.song);
     bar.hidden = !on;
     wrap.classList.toggle('min', on && !!S.opts.sheetMin);
     bar.classList.toggle('min', !!S.opts.sheetMin);
-    $('sheetMinBtn').textContent = S.opts.sheetMin ? 'Show sheet music ▾' : 'Hide sheet ▴';
-    $('sheetMinBtn').title = S.opts.sheetMin ? 'Bring the sheet music back' : 'Hide the sheet music (it stays ready to bring back)';
-    const s = Math.max(SCALE_MIN, Math.min(SCALE_MAX, S.opts.sheetScale || 1));
+    const tab = S.instrument === 'guitar';
+    $('sheetMinBtn').textContent = S.opts.sheetMin ? (tab ? 'Show tab ▾' : 'Show sheet music ▾') : (tab ? 'Hide tab ▴' : 'Hide sheet ▴');
+    $('sheetMinBtn').title = S.opts.sheetMin ? 'Bring the ' + (tab ? 'tab' : 'sheet music') + ' back' : 'Hide the ' + (tab ? 'tab' : 'sheet music') + ' (it stays ready to bring back)';
+    const s = sheetScaleNow();
+    if (tab) {
+      const nat = S.song ? tabNat() : 0;
+      wrap.style.height = nat ? Math.round(nat * s) + 'px' : '';
+      return;
+    }
     P.Sheet.setScale(s);
     const nat = P.Sheet.ready ? P.Sheet.naturalHeight : 0;
     wrap.style.height = nat ? Math.round(nat * s) + 'px' : '';
@@ -84,9 +305,9 @@
     bar.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || e.target.closest('button')) return;
       if (S.opts.sheetMin) return;
-      const nat = P.Sheet.naturalHeight;
+      const nat = S.instrument === 'guitar' ? tabNat() : P.Sheet.naturalHeight;
       if (!nat) return;
-      drag = { y: e.clientY, h: nat * P.Sheet.scale, nat };
+      drag = { y: e.clientY, h: nat * sheetScaleNow(), nat };
       bar.setPointerCapture(e.pointerId);
       bar.classList.add('dragging');
       e.preventDefault();
@@ -95,7 +316,7 @@
       if (!drag) return;
       const maxH = Math.max(80, window.innerHeight * 0.75);
       const h = Math.max(40, Math.min(maxH, drag.h + e.clientY - drag.y));
-      S.opts.sheetScale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, h / drag.nat));
+      S.opts[scaleKey()] = Math.max(scaleMin(), Math.min(SCALE_MAX, h / drag.nat));
       sizeSheet();
     });
     const end = () => {
@@ -108,7 +329,7 @@
     bar.addEventListener('pointercancel', end);
     bar.addEventListener('dblclick', (e) => {
       if (e.target.closest('button') || S.opts.sheetMin) return;
-      S.opts.sheetScale = 1;
+      S.opts[scaleKey()] = 1;
       saveOpts();
       sizeSheet();
     });
@@ -118,12 +339,30 @@
   async function loadSheet() {
     const wrap = $('sheetWrap');
     wrap.classList.toggle('hidden', !S.opts.sheet);
+    const tab = S.instrument === 'guitar';
+    $('sheet').hidden = tab;
+    // the guitar: the file's own tab with all its markings (drawn by alphaTab) when the notes are where the file
+    // puts them, else Karambit's simple tab (the notes moved to another tuning or capo, chord sheets, MIDI)
+    const full = tab && S.song && S.opts.sheet && P.AtStrip.applies(S);
+    $('atStrip').hidden = !full || !P.AtStrip.ready;
+    $('tabStrip').hidden = !tab || (full && P.AtStrip.ready);
     sizeSheet();
     $('sheetMsg').textContent = '';
-    if (!S.song || !S.opts.sheet) return;
+    if (tab && full) {
+      // (alphaTab only draws into something on screen: it draws unseen, then takes over from the simple tab)
+      const host = $('atStrip');
+      if (!P.AtStrip.ready) { host.style.visibility = 'hidden'; host.hidden = false; }
+      const ok = await P.AtStrip.load(S);
+      host.style.visibility = '';
+      const still = S.instrument === 'guitar' && P.AtStrip.applies(S);
+      host.hidden = !(ok && still);
+      $('tabStrip').hidden = ok && still;
+      sizeSheet();
+    }
+    if (!S.song || !S.opts.sheet || tab) return; // Karambit's own tab strip is drawn every frame
     if (!S.song.xml) {
       $('sheet').innerHTML = '';
-      $('sheetMsg').textContent = "Sheet music couldn't be written for this MIDI file.";
+      $('sheetMsg').textContent = S.song.chordOnly ? 'A chord sheet has no sheet music: its chords fall onto the keys below.' : "Sheet music couldn't be written for this MIDI file.";
       return;
     }
     $('sheetMsg').textContent = 'Drawing sheet music…';
@@ -140,6 +379,11 @@
   // Full 88 keys, or (Fit) the song's lowest and highest notes plus 3 keys either side.
   function computeRange() {
     $('fitBtn').classList.toggle('on', !!S.opts.fit);
+    if (S.instrument === 'guitar' && S.gtr) {
+      // (the mic's "any note" listener looks over the whole neck)
+      S.range = { lo: Math.min(...S.gtr.tuning) + S.gtr.capo, hi: Math.max(...S.gtr.tuning) + S.gtr.frets };
+      return;
+    }
     if (!S.opts.fit || !S.song) { S.range = { lo: 21, hi: 108 }; return; }
     let lo = Math.max(21, Math.min(...S.song.notes.map((n) => n.midi)) - 3);
     let hi = Math.min(108, Math.max(...S.song.notes.map((n) => n.midi)) + 3);
@@ -164,6 +408,11 @@
   // plays by itself also gets its own label on the right of its keys.
   function buildChords() {
     S.chords = [];
+    if (S.song.chordList) {
+      // a chord sheet (or the chords view): the chords are already known
+      S.chords = S.song.chordList.map((c) => ({ time: c.time, chord: { ...(c.chord || {}), symbol: P.Guitar.nice(c.name) }, midis: [], side: 'left', numeral: c.chord ? P.romanFor(c.chord, S.shapeKey || S.musicKey) : '' }));
+      return;
+    }
     const notes = S.song.notes;
     const twoHands = notes.some((n) => n.hand === 'L') && notes.some((n) => n.hand === 'R');
     const changes = (hand, keep, side) => {
@@ -203,7 +452,7 @@
     let i = 0;
     while (i < notes.length && notes[i].start < t) i++;
     S.audioCursor = i;
-    for (const n of notes) { n.hit = n.start < t - 1e-6; n.state = null; }
+    for (const n of notes) { n.hit = n.start < t - 1e-6; n.state = null; n.heard = false; }
     S.stepIdx = 0;
     while (S.stepIdx < S.steps.length && S.steps[S.stepIdx].time < t - 1e-6) S.stepIdx++;
     S.waiting = false;
@@ -230,26 +479,47 @@
       if ((step.time - S.time) / S.tempo > EARLY) return false;
       const target = step.notes.find((n) => !n.hit && sameNote(midi, n.midi));
       if (!target) return step.notes.some((n) => sameNote(midi, n.midi)); // re-pressing a done note isn't wrong
-      for (const n of step.notes) if (n.midi === target.midi) n.hit = true;
+      for (const n of step.notes) if (n.midi === target.midi) { n.hit = true; n.heard = true; }
       S.stats.hits++;
-      if (step.notes.every((n) => n.hit)) { S.stepIdx++; S.waiting = false; }
+      // on the guitar a strummed chord counts once most of its strings are heard (the mic rarely hears every one)
+      const need = S.instrument === 'guitar' ? chordNeed(step.notes.length) : step.notes.length;
+      if (step.notes.filter((n) => n.hit).length >= need) {
+        for (const n of step.notes) n.hit = true;
+        S.stepIdx++;
+        S.waiting = false;
+      }
       return true;
     }
     // play-along: closest not-yet-played matching note within the window
     const win = FLOW_WIN * S.tempo;
+    const now = S.time - (S.instrument === 'guitar' ? (S.opts.gLatency || 0) / 1000 : 0) * S.tempo; // the input's delay, measured or set by the player
     let best = null;
     for (let i = S.stepIdx; i < S.steps.length && S.steps[i].time <= S.time + win; i++) {
       for (const n of S.steps[i].notes) {
-        if (n.hit || !sameNote(midi, n.midi) || Math.abs(n.start - S.time) > win) continue;
-        if (!best || Math.abs(n.start - S.time) < Math.abs(best.start - S.time)) best = n;
+        if (n.hit || !sameNote(midi, n.midi) || Math.abs(n.start - now) > win) continue;
+        if (!best || Math.abs(n.start - now) < Math.abs(best.start - now)) best = n;
       }
     }
-    if (!best) return false;
+    if (!best) {
+      // the rest of a strum whose chord already counted (or a note played twice) isn't a wrong note
+      for (let i = Math.max(0, S.stepIdx - 4); i < S.steps.length && S.steps[i].time <= S.time + win; i++) {
+        for (const n of S.steps[i].notes) if (n.hit && sameNote(midi, n.midi) && Math.abs(n.start - now) <= win) { n.heard = true; return true; }
+      }
+      return false;
+    }
     best.hit = true;
+    best.heard = true;
     best.state = 'hit';
     S.stats.hits++;
+    if (S.instrument === 'guitar') {
+      const st = S.steps.find((x) => x.notes.includes(best));
+      if (st && st.notes.filter((n) => n.hit).length >= chordNeed(st.notes.length)) for (const n of st.notes) n.hit = true;
+    }
     return true;
   }
+
+  // How many notes of a chord must be heard for it to count (guitar): all of 1-2, then over half
+  function chordNeed(n) { return n >= 3 ? Math.max(2, Math.ceil(n * 0.5)) : n; }
 
   // Recent notes the app heard, for troubleshooting: PIANO.state.events
   S.events = [];
@@ -272,8 +542,16 @@
 
   // source: 'keys' | 'midi' | 'mic' (a note the song expects, heard by the mic)
   //       | 'mic-any' (any other note the mic picked out, right or wrong)
+  function noteStrum() {
+    if (S.instrument !== 'guitar' || !S.song) return;
+    const st = S.strumTimes;
+    if (st.length && Math.abs(S.time - st[st.length - 1]) < 0.08 * S.tempo) return;
+    st.push(S.time);
+    if (st.length > 64) st.shift();
+  }
   function onNoteOn(midi, vel, source) {
     if (source === 'keys' && S.opts.mySound) P.Synth.noteOn(midi, vel);
+    if (source !== 'mic' && source !== 'mic-any') noteStrum();
     if (P.Theory && P.Theory.onNote(midi, source)) return; // the theory page's practice tools are listening
     const judging = S.song && S.mode !== 'listen' && !S.finished;
     // Playing one of the next notes while stopped (wait mode) starts the song right there.
@@ -333,10 +611,15 @@
     if (S.song && S.playing) advance(dt);
     if (P.Input.mic.on) $('micMeter').firstElementChild.style.width = Math.min(100, P.Input.mic.level * 400) + '%';
     P.Renderer.draw(S, now);
-    if (S.opts.sheet && S.song) {
+    if (S.opts.sheet && S.song && !S.opts.sheetMin) {
       const wrap = $('sheetWrap');
-      P.Sheet.update(Math.max(S.time, firstNoteTime()), wrap.clientWidth * 0.3, sheetLine);
+      if (S.instrument === 'guitar') {
+        if (!$('atStrip').hidden && P.AtStrip.ready) P.AtStrip.draw(S, wrap.clientWidth * 0.3, sheetScaleNow());
+        else P.TabStrip.draw(S, wrap.clientWidth * 0.3, sheetScaleNow());
+      }
+      else P.Sheet.update(Math.max(S.time, firstNoteTime()), wrap.clientWidth * 0.3, sheetLine);
     }
+    if (P.ScorePage.open) P.ScorePage.frame(false);
     updateHud();
     checkBpm();
     requestAnimationFrame(frame);
@@ -349,13 +632,16 @@
       S.waiting = !!step && next >= step.time;
       if (S.waiting) next = step.time;
     }
-    // Sound the notes we pass (everything in Listen mode, the other hand if asked)
+    // Sound the notes we pass (everything in Listen mode, the other hand if asked).
+    // The guitar's chords view strums each chord in its pattern instead of holding it.
+    const strumming = S.instrument === 'guitar' && S.gtr && S.gtr.view === 'chords' && S.song.chordList;
     const notes = S.song.notes;
     while (S.audioCursor < notes.length && notes[S.audioCursor].start < next) {
       const n = notes[S.audioCursor++];
-      if (S.mode === 'listen' || (!S.isActive(n) && S.opts.other)) P.Synth.play(n.midi, n.dur / S.tempo, n.vel);
+      if (!strumming && (S.mode === 'listen' || (!S.isActive(n) && S.opts.other))) P.Synth.play(n.midi, n.dur / S.tempo, n.vel);
       if (S.mode === 'listen') n.hit = true;
     }
+    if (strumming && S.mode === 'listen') strumBetween(S.time, next);
     S.time = next;
 
     if (S.mode === 'flow') {
@@ -378,6 +664,29 @@
     }
   }
 
+  // Play the strum pattern's strums that fall between song times a and b
+  function strumBetween(a, b) {
+    const list = S.song.chordList;
+    const barA = P.GuitarView.beatAt(S, a), barB = P.GuitarView.beatAt(S, b);
+    const pat = P.Guitar.patternsFor(barB.beats).find((p) => p.id === S.gtr.pattern) || P.Guitar.patternsFor(barB.beats)[0];
+    for (const bar of barA.barStart === barB.barStart ? [barB] : [barA, barB]) {
+      const bl = bar.barLen / bar.beats;
+      pat.hits.forEach(([pos, dir], k) => {
+        const h = bar.barStart + pos * bl;
+        if (!(h > a && h <= b)) return;
+        let c = null;
+        for (const x of list) if (x.time <= h + 0.01) c = x;
+        if (!c || !c.shape || h >= c.time + c.dur + 0.01) return;
+        const nextHit = pat.hits[k + 1] ? pat.hits[k + 1][0] : bar.beats;
+        const len = ((nextHit - pos) * bl) / S.tempo;
+        const ms = c.shape.frets.map((f, i) => (f >= 0 ? S.gtr.tuning[i] + f : null)).filter((m) => m != null);
+        const order = dir === 'D' ? ms : ms.slice().reverse().slice(0, Math.max(3, ms.length - 2)); // up-strums catch the top strings
+        const t0 = P.Synth.ctx ? P.Synth.ctx.currentTime : 0;
+        order.forEach((m, j) => P.Synth.play(m, Math.max(0.15, len * 0.95), dir === 'D' ? 88 - j * 2 : 70, t0 + j * 0.012));
+      });
+    }
+  }
+
   function finishMessage() {
     const { hits, wrong, missed } = S.stats;
     if (S.mode === 'listen') return 'Done. Switch to "Wait for me" to play it yourself.';
@@ -395,8 +704,19 @@
     else if (S.finished) status = 'Finished';
     else if (!S.playing) status = S.mode === 'wait' ? 'Press Play, or play the first note to start' : 'Paused';
     else if (S.mode === 'wait' && S.waiting && S.currentStep) {
-      const left = S.currentStep.notes.filter((n) => !n.hit).map((n) => n.name || P.noteName(n.midi));
-      status = `Play <b>${[...new Set(left)].join(' + ')}</b>`;
+      const ns = S.currentStep.notes;
+      if (S.instrument === 'guitar' && ns[0].chordRef) status = `Strum <b>${esc(P.Guitar.nice(ns[0].chordRef.name))}</b>`;
+      else if (S.instrument === 'guitar') {
+        const names = P.Guitar.TUNINGS && S.gtr ? ns.filter((n) => !n.hit && n.str).map((n) => {
+          const open = S.gtr.tuning[S.gtr.tuning.length - n.str];
+          const f = n.fret - S.gtr.capo;
+          return f <= 0 ? `open ${P.Guitar.nice(P.Guitar.pcName(open, false))}` : `${P.Guitar.nice(P.Guitar.pcName(open, false))} string, fret ${f}`;
+        }) : [];
+        status = `Play <b>${[...new Set(names)].join(' + ')}</b>`;
+      } else {
+        const left = ns.filter((n) => !n.hit).map((n) => n.name || P.noteName(n.midi));
+        status = `Play <b>${[...new Set(left)].join(' + ')}</b>`;
+      }
     } else if (S.mode === 'listen') status = 'Listening to the song';
 
     const { hits, wrong, missed } = S.stats;
@@ -423,6 +743,7 @@
   }
 
   function updateButtons() {
+    $('scoreBtn').disabled = !S.song;
     $('playBtn').classList.toggle('playing', S.playing);
     $('playLbl').textContent = S.playing ? 'Pause' : 'Play';
     const armed = S.loop.a != null && S.loop.b == null, looping = S.loop.b != null;
@@ -508,6 +829,14 @@
     const list = $('libSongs');
     let songs = [];
     try { songs = await P.Library.list(); } catch (e) { console.error(e); }
+    songs = songs.filter((x) => (x.instrument || 'piano') === S.instrument); // piano and guitar songs are kept apart
+    const gtr = S.instrument === 'guitar';
+    $('libHeading').textContent = gtr ? 'Your guitar songs' : 'Your piano songs';
+    $('libHint').innerHTML = gtr
+      ? 'Import Guitar Pro tabs (.gp, .gpx, .gp5…), chord sheets (.txt, .cho: chords above the words, or ChordPro), MusicXML tabs (.mxl, .musicxml) or guitar MIDI (.mid). Karambit keeps its own copy. You can also drag files onto this window.'
+      : 'Import MusicXML (.mxl, .musicxml) or MIDI (.mid) once and it stays here: Karambit keeps its own copy, so you can delete the downloaded file afterwards. You can also drag files onto this window.';
+    $('libDemosHead').textContent = gtr ? 'Guitar practice' : 'Practice songs';
+    for (const b of $('libInst').children) b.classList.toggle('on', b.dataset.v === S.instrument);
     const az = S.opts.libSort === 'az';
     document.querySelectorAll('#libSort button').forEach((b) => b.classList.toggle('on', b.dataset.v === (az ? 'az' : 'added')));
     libSongsCache = songs;
@@ -516,7 +845,7 @@
     let inFolder = false; // while searching, songs from folders are listed too, with their folder named
     const row = (s) => `
         <div class="lib-row" data-id="${s.id}" draggable="true">
-          <span class="badge ${s.kind === 'midi' ? 'midi' : ''}">${s.kind === 'midi' ? 'MIDI' : 'Sheet music'}</span>
+          <span class="badge ${s.kind === 'midi' ? 'midi' : s.kind === 'chords' ? 'gtr chords' : s.instrument === 'guitar' ? 'gtr' : ''}">${s.kind === 'midi' ? 'MIDI' : s.kind === 'chords' ? 'Chords' : (s.instrument === 'guitar' ? 'Tab' : 'Sheet music')}</span>
           <span class="name" title="${esc(s.fileName)}">${esc(s.title)}</span>
           ${inFolder && s.folder ? `<span class="meta">in ${esc(s.folder)}</span>` : ''}
           <button class="del" data-move="${s.id}" title="Put this song in a folder">Move</button>
@@ -564,7 +893,9 @@
     if (!songs.length && libSongsCache.length) {
       list.innerHTML = '<div class="lib-empty">Every song is in a folder. Drag one here to take it out.</div>';
     } else if (!songs.length) {
-      list.innerHTML = '<div class="lib-empty">Your imported songs will show up here. Click <b>Import songs</b> or drag a MusicXML or MIDI file onto this window.</div>';
+      list.innerHTML = gtr
+        ? '<div class="lib-empty">Your guitar songs will show up here. Click <b>Import songs</b> or drag a chord sheet, a MusicXML tab or a guitar MIDI file onto this window.</div>'
+        : '<div class="lib-empty">Your imported songs will show up here. Click <b>Import songs</b> or drag a MusicXML or MIDI file onto this window.</div>';
     } else if (!az) {
       songs.sort((a, b) => (b.added || 0) - (a.added || 0));
       list.innerHTML = songs.map(row).join('');
@@ -585,9 +916,9 @@
       list.innerHTML = keys.map((l) => `
         <div class="lib-group"><div class="lib-letter-col"><div class="lib-letter">${l}</div></div><div class="lib-group-rows">${groups.get(l).map(row).join('')}</div></div>`).join('');
     }
-    $('libDemos').innerHTML = Object.entries(P.demos).map(([key, d]) => `
+    $('libDemos').innerHTML = Object.entries(gtr ? P.Guitar.demos : P.demos).map(([key, d]) => `
       <div class="lib-row" data-demo="${key}">
-        <span class="badge">Sheet music</span>
+        ${gtr && /chord/i.test(d.title) ? '<span class="badge gtr chords">Chords</span>' : `<span class="badge${gtr ? ' gtr' : ''}">${gtr ? 'Tab' : 'Sheet music'}</span>`}
         <span class="name">${esc(d.title)}</span>
       </div>`).join('');
   }
@@ -600,8 +931,9 @@
   const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
   let libSongsCache = [], newFolderPending = false, newFolderFor = null;
   const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || '') || d; } catch (e) { return d; } };
-  const storedFolders = () => readJSON('keyfall.folders', []);
-  const saveFolders = (list) => localStorage.setItem('keyfall.folders', JSON.stringify([...new Set(list)]));
+  const folderKey = () => (S.instrument === 'guitar' ? 'keyfall.gfolders' : 'keyfall.folders'); // each instrument has its own folders
+  const storedFolders = () => readJSON(folderKey(), []);
+  const saveFolders = (list) => localStorage.setItem(folderKey(), JSON.stringify([...new Set(list)]));
   const openFolders = () => new Set(readJSON('keyfall.openFolders', []));
   const saveOpen = (set) => localStorage.setItem('keyfall.openFolders', JSON.stringify([...set]));
   const folderNames = (songs) => [...new Set([...storedFolders(), ...songs.map((s) => s.folder).filter(Boolean)])].sort(byName);
@@ -658,7 +990,8 @@
     menu.innerHTML = `<div class="mm-title">Move "${esc(song.title)}" to</div>` +
       folders.map((f) => `<button data-to="${esc(f)}" ${song.folder === f ? 'disabled' : ''}>${FOLDER_SVG}<span>${esc(f)}</span>${song.folder === f ? '<i>✓</i>' : ''}</button>`).join('') +
       `<button data-newin>＋ <span>New folder…</span></button>` +
-      (song.folder ? `<div class="mm-sep"></div><button data-out><span>Take out of "${esc(song.folder)}"</span></button>` : '');
+      (song.folder ? `<div class="mm-sep"></div><button data-out><span>Take out of "${esc(song.folder)}"</span></button>` : '') +
+      `<div class="mm-sep"></div><button data-inst="${S.instrument === 'guitar' ? 'piano' : 'guitar'}"><span>Move to ${S.instrument === 'guitar' ? 'piano' : 'guitar'} songs</span></button>`;
     menu.hidden = false;
     const r = btn.getBoundingClientRect();
     const w = menu.offsetWidth, h = menu.offsetHeight;
@@ -677,6 +1010,13 @@
       const id = menu.dataset.song;
       hideMoveMenu();
       if (b.dataset.newin != null) { startNewFolder(id); return; }
+      if (b.dataset.inst) {
+        await P.Library.setFolder(id, null);
+        await P.Library.setInstrument(id, b.dataset.inst);
+        showToast(`Moved to your ${b.dataset.inst} songs.`, 2500);
+        renderLibrary();
+        return;
+      }
       if (b.dataset.out != null) await P.Library.setFolder(id, null);
       else if (b.dataset.to) {
         await P.Library.setFolder(id, b.dataset.to);
@@ -800,11 +1140,12 @@
     P.Synth.ensure();
     try {
       if (row.dataset.demo) {
-        const d = P.demos[row.dataset.demo];
-        await loadSong(d.load(), d.title, 'demo:' + row.dataset.demo);
+        const gtr = S.instrument === 'guitar';
+        const d = (gtr ? P.Guitar.demos : P.demos)[row.dataset.demo];
+        await loadSong(d.load(), d.title, (gtr ? 'gdemo:' : 'demo:') + row.dataset.demo, S.instrument);
       } else if (row.dataset.id) {
         const { entry, song } = await P.Library.open(row.dataset.id);
-        await loadSong(song, entry.title, 'lib:' + entry.id);
+        await loadSong(song, entry.title, 'lib:' + entry.id, entry.instrument || 'piano');
       }
     } catch (err) {
       console.error(err);
@@ -817,6 +1158,16 @@
     const added = [];
     const problems = [];
     for (const file of files) {
+      if (P.GuitarPro && P.GuitarPro.isGuitarPro(file.name)) {
+        // a Guitar Pro file is one song; its parts (lead, rhythm, bass...) are switched with the Part menu
+        try {
+          added.push(await P.Library.add(file));
+        } catch (err) {
+          console.error(err);
+          problems.push(`${esc(file.name)}: ${esc(err.message)}`);
+        }
+        continue;
+      }
       if (/\.(pdf|png|jpe?g|gif|webp|heic|tiff?)$/i.test(file.name)) {
         problems.push(`${esc(file.name)}: scanned sheet music has to be turned into MusicXML first with <a href="https://github.com/Audiveris/audiveris/releases" target="_blank" rel="noopener">Audiveris</a>, then import the .mxl file`);
         continue;
@@ -830,11 +1181,19 @@
     }
     if (added.length === 1 && !problems.length) {
       P.Synth.ensure();
-      await loadSong(added[0].song, added[0].entry.title, 'lib:' + added[0].entry.id);
+      try {
+        await loadSong(added[0].song, added[0].entry.title, 'lib:' + added[0].entry.id, added[0].entry.instrument);
+      } catch (err) {
+        showToast(`Added to your ${added[0].entry.instrument} songs, but it couldn't be opened: ${esc(err.message)}`, 8000);
+        showLibrary(true);
+      }
       return;
     }
+    // imported songs for the other instrument: show that library
+    const kinds = new Set(added.map((a) => a.entry.instrument));
+    if (kinds.size === 1 && !kinds.has(S.instrument)) setInstrument([...kinds][0]);
     const lines = [];
-    if (added.length) lines.push(`Added ${added.length} song${added.length > 1 ? 's' : ''} to your library.`);
+    if (added.length) lines.push(`Added ${added.length} song${added.length > 1 ? 's' : ''} to your library.` + (kinds.size > 1 ? ' (Some are guitar songs and some piano songs: switch between them at the top.)' : ''));
     if (problems.length) lines.push(`Couldn't import:<br>${problems.join('<br>')}`);
     showToast(lines.join('<br>'), problems.length ? 12000 : 4000);
     showLibrary(true);
@@ -847,10 +1206,12 @@
     const i = S.song.info || {};
     const bits = [];
     if (i.composer) bits.push(i.composer);
+    if (i.part && S.instrument === 'guitar' && !(S.baseSong && S.baseSong.gp && S.baseSong.gp.parts.length > 1)) bits.push(i.part);
     const bpm = bpmNow();
     if (bpm) bits.push((i.tempoText ? i.tempoText + ' ' : '') + '♩ = ' + Math.round(bpm * S.tempo) + (S.tempo !== 1 ? ` (${Math.round(bpm)} at full speed)` : ''));
     if (i.key) bits.push(i.key.replace(/ \(.*\)$/, ''));
     else if (S.musicKey) bits.push(S.musicKey.name + ' (guessed)');
+    if (S.gtr && S.gtr.capo) bits.push(`capo ${S.gtr.capo}` + (S.shapeKey && S.shapeKey !== S.musicKey ? `: shapes in ${S.shapeKey.name}` : ''));
     if (i.time) bits.push(i.time.replace(/ \(.*\)$/, ''));
     bits.push(fmtTime(S.song.duration / S.tempo));
     $('songInfo').textContent = bits.join(' · ') + '  ⓘ';
@@ -1215,23 +1576,21 @@
     };
 
     $('micBtn').onclick = async () => {
-      const b = $('micBtn');
-      if (P.Input.mic.on) {
-        P.Input.disableMic();
-        $('micLbl').textContent = 'Mic off';
-        b.classList.remove('on');
-        $('micMeter').firstElementChild.style.width = '0';
-        return;
-      }
+      if (P.Input.mic.on) { stopMic(); return; }
       try {
-        await P.Input.enableMic();
-        $('micLbl').textContent = 'Listening';
-        b.classList.add('on');
-        if (S.opts.other) showToast('Tip: with "Play the other hand for me" on, use headphones so the microphone only hears your piano.', 6000);
+        await startMic();
+        if (S.opts.other && S.instrument === 'piano') showToast('Tip: with "Play the other hand for me" on, use headphones so the microphone only hears your piano.', 6000);
       } catch (err) {
-        showToast("The microphone couldn't start: " + err.message + '. Check that this browser is allowed to use it.', 8000);
+        showToast("The microphone couldn't start: " + esc(err.message) + '. Check that Karambit is allowed to use it.', 8000);
       }
     };
+    // piano or guitar (the toolbar and the library both switch)
+    const instClick = (e) => { const b = e.target.closest('button'); if (b) { setInstrument(b.dataset.v); b.blur(); } };
+    $('instSeg').onclick = instClick;
+    $('libInst').onclick = instClick;
+    $('partSel').onchange = () => { setPart($('partSel').value); $('partSel').blur(); };
+    $('partSel').addEventListener('keydown', (e) => e.stopPropagation()); // arrow keys pick a part, not move the song
+    $('gViewSeg').onclick = (e) => { const b = e.target.closest('button'); if (b && S.gtr) { setGuitar({ view: b.dataset.v }); b.blur(); } };
 
     // Settings panel
     const bind = (id, key, after) => {
@@ -1304,8 +1663,24 @@
       ? 'Grand piano recordings: Salamander Grand Piano by Alexander Holm (CC BY 3.0).'
       : '';
   }
+  // The sound list shows the current instrument's sounds
+  function fillSounds() {
+    const sel = $('optSound');
+    sel.innerHTML = '';
+    for (const [k, name] of Object.entries(P.Synth.voices)) if (P.Synth.isGuitarVoice(k) === (S.instrument === 'guitar')) sel.add(new Option(name, k));
+    sel.value = S.instrument === 'guitar' ? S.opts.gSound : S.opts.sound;
+  }
   async function chooseSound(key, preview) {
     const sel = $('optSound');
+    if (P.Synth.isGuitarVoice(key)) {
+      await P.Synth.setVoice(key);
+      S.opts.gSound = key;
+      saveOpts();
+      sel.value = key;
+      $('soundNote').textContent = '';
+      if (preview) previewSound();
+      return;
+    }
     if (key === 'grand' && P.Synth.samplesState !== 'ready') {
       $('soundNote').textContent = 'Loading the piano recordings…';
       const ok = await P.Synth.setVoice('grand', (f) => { $('soundNote').textContent = 'Loading the piano recordings… ' + Math.round(f * 100) + '%'; });
@@ -1329,12 +1704,11 @@
   }
   function wireSound() {
     const sel = $('optSound');
-    for (const [k, name] of Object.entries(P.Synth.voices)) sel.add(new Option(name, k));
-    sel.value = S.opts.sound;
-    sel.onchange = () => { localStorage.setItem('keyfall.soundChosen', '1'); chooseSound(sel.value, true); };
+    fillSounds();
+    sel.onchange = () => { if (!P.Synth.isGuitarVoice(sel.value)) localStorage.setItem('keyfall.soundChosen', '1'); chooseSound(sel.value, true); };
     $('soundTry').onclick = previewSound;
     // The recordings need the audio system, which only starts after a click
-    chooseSound(S.opts.sound, false); // the recordings can be loaded before the first click; they just can't be heard until then
+    chooseSound(S.instrument === 'guitar' ? S.opts.gSound : S.opts.sound, false); // the recordings can be loaded before the first click; they just can't be heard until then
   }
 
   // ------------------------------------------------------------ start
@@ -1348,21 +1722,26 @@
     octave(base) { showToast('Computer keys now start at ' + P.noteName(base), 1500); },
   });
   P.Renderer.init($('stage'));
+  P.TabStrip.attach($('tabStrip'));
   wire();
+  applyInstrumentUI();
   computeRange();
   updateButtons();
   $('sheetWrap').classList.toggle('hidden', !S.opts.sheet);
   requestAnimationFrame(frame);
   // The microphone is checked on its own fast timer so listening never depends on the screen's frame rate.
+  let lastOnset = -1;
   setInterval(() => {
     if (!P.Input.mic.on) return;
+    if (P.Input.mic.onsetAt !== lastOnset) { lastOnset = P.Input.mic.onsetAt; if (lastOnset > 0 && S.playing) noteStrum(); }
     P.Input.mic.threshold = 28 - S.opts.sens * 2; // sensitivity 1..10 -> 26..8 dB above the room's noise (18 by default)
     const practice = P.Theory && P.Theory.micTargets(); // the theory page's note-reading practice
     if (practice) P.Input.pollMic(practice, performance.now() / 1000, { lo: 36, hi: 96 });
     else P.Input.pollMic(micTargets(), performance.now() / 1000, S.range);
   }, 25);
   showLibrary(true);
-  P.app = { loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, setSheetMin, sizeSheet, state: S, saveOpts };
+  P.app = { loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, setSheetMin, sizeSheet, state: S, saveOpts,
+    chordNeed, setGuitar, setInstrument, startMic, stopMic, applyMonitor, esc, setPart };
   if (P.LyricsEditor) P.LyricsEditor.wire();
   else window.addEventListener('DOMContentLoaded', () => P.LyricsEditor && P.LyricsEditor.wire());
   window.addEventListener('DOMContentLoaded', () => P.Theory && P.Theory.wire());
