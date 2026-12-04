@@ -500,14 +500,9 @@
     }
   }
 
-  function when(ts) {
-    if (!ts) return '';
-    const days = Math.floor((Date.now() - ts) / 86400000);
-    if (days <= 0) return 'today';
-    if (days === 1) return 'yesterday';
-    if (days < 30) return days + ' days ago';
-    return new Date(ts).toLocaleDateString();
-  }
+  // Search: accents and case ignored, every word typed must appear in the song's name
+  const fold = (t) => (t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const matches = (s, q) => { const hay = fold(s.title); return fold(q).split(/\s+/).filter(Boolean).every((w) => hay.includes(w)); };
 
   async function renderLibrary() {
     const list = $('libSongs');
@@ -517,14 +512,16 @@
     document.querySelectorAll('#libSort button').forEach((b) => b.classList.toggle('on', b.dataset.v === (az ? 'az' : 'added')));
     libSongsCache = songs;
     document.querySelector('.lib-cols').classList.toggle('no-songs', !songs.length);
+    const query = $('libSearch').value.trim();
+    let inFolder = false; // while searching, songs from folders are listed too, with their folder named
     const row = (s) => `
         <div class="lib-row" data-id="${s.id}" draggable="true">
           <span class="badge ${s.kind === 'midi' ? 'midi' : ''}">${s.kind === 'midi' ? 'MIDI' : 'Sheet music'}</span>
           <span class="name" title="${esc(s.fileName)}">${esc(s.title)}</span>
-          <span class="meta">${s.lastPlayed ? 'practised ' + when(s.lastPlayed) : 'added ' + when(s.added)}</span>
+          ${inFolder && s.folder ? `<span class="meta">in ${esc(s.folder)}</span>` : ''}
           <button class="del" data-move="${s.id}" title="Put this song in a folder">Move</button>
-          <button class="del" data-rename="${s.id}" title="Change the name">Rename</button>
-          <button class="del" data-del="${s.id}" title="Remove from library">Remove</button>
+          <button class="del" data-rename="${s.id}" title="Change the name">Name</button>
+          <button class="del trash" data-del="${s.id}" title="Remove from library" aria-label="Remove from library">${TRASH_SVG}</button>
         </div>`;
 
     // Folders first, in A-Z order, each with its songs in A-Z order; then the songs not in a folder
@@ -541,8 +538,8 @@
             <span class="chev">▸</span><span class="fold-ico">${FOLDER_SVG}</span>
             <span class="fname">${esc(f)}</span>
             <span class="meta">${inside.length} song${inside.length === 1 ? '' : 's'}</span>
-            <button class="del" data-frename title="Change the folder's name">Rename</button>
-            <button class="del" data-fdel title="Delete the folder (its songs stay in your library)">Delete</button>
+            <button class="del" data-frename title="Change the folder's name">Name</button>
+            <button class="del trash" data-fdel title="Delete the folder (its songs stay in your library)" aria-label="Delete the folder">${TRASH_SVG}</button>
           </div>
           ${isOpen ? `<div class="lib-folder-songs">${inside.length ? inside.map(row).join('') : '<div class="lib-folder-empty">Empty: drag songs here, or use a song\'s <b>Move</b> button.</div>'}</div>` : ''}
         </div>`;
@@ -551,6 +548,16 @@
     if (nf) wireNameInput(nf, '', async (name) => { newFolderPending = false; if (name) await addFolder(name, newFolderFor); newFolderFor = null; renderLibrary(); });
 
     const filed = new Set(folders);
+    if (query) {
+      inFolder = true;
+      const found = songs.filter((s) => matches(s, query));
+      $('libCount').textContent = found.length + ' of ' + songs.length;
+      list.classList.toggle('grouped', false);
+      found.sort(az ? byTitle : (a, b) => (b.added || 0) - (a.added || 0));
+      list.innerHTML = found.length ? found.map(row).join('') : `<div class="lib-empty">No songs match <b>${esc(query)}</b>.</div>`;
+      inFolder = false;
+      return;
+    }
     songs = songs.filter((s) => !s.folder || !filed.has(s.folder));
     $('libCount').textContent = libSongsCache.length ? (songs.length === libSongsCache.length ? songs.length + (songs.length === 1 ? ' song' : ' songs') : songs.length + ' not in a folder') : '';
     list.classList.toggle('grouped', az && songs.length > 0);
@@ -587,6 +594,7 @@
 
   // ------------------------------------------------------------ folders
   // A song's folder is saved with it (entry.folder); the list of folder names, so empty ones stay, in localStorage.
+  const TRASH_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
   const FOLDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
   const byTitle = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
   const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
@@ -1098,6 +1106,9 @@
       saveOpts();
       renderLibrary();
     };
+    const search = $('libSearch');
+    search.oninput = () => renderLibrary();
+    search.addEventListener('keydown', (e) => { if (e.code === 'Escape' && search.value) { search.value = ''; renderLibrary(); e.stopPropagation(); } });
     $('importBtn').onclick = () => $('fileInput').click();
     $('library').addEventListener('click', onLibraryClick);
     $('fileInput').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) importFiles(files); };

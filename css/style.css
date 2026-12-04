@@ -237,6 +237,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 .lib-row .del:hover, .lib-folder-head .del:hover { color: var(--text); border-color: #5a6278; }
 .lib-row [data-del]:hover, .lib-folder-head [data-fdel]:hover { color: var(--bad); border-color: var(--bad); }
 .lib-folder-head .del { padding: 4px 9px; font-size: 12px; background: transparent; color: var(--muted); }
+.lib-row .del.trash, .lib-folder-head .del.trash { padding: 4px 7px; line-height: 0; }
+.del.trash svg { width: 15px; height: 15px; }
 .lib-row input.rename { width: 100%; font: inherit; font-size: 15px; color: var(--text); background: var(--bg); border: 1px solid var(--right); border-radius: 6px; padding: 3px 8px; }
 .lib-empty { padding: 26px 16px; text-align: center; color: var(--muted); font-size: 14px; background: var(--panel); }
 .lib-tips { margin-top: 32px; font-size: 13px; color: var(--muted); line-height: 1.6; }
@@ -435,6 +437,9 @@ p.th-dim { margin: 4px 0 12px; }
 .lib-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 52px; margin-top: 22px; align-items: start; }
 .lib-col-head { display: flex; align-items: center; gap: 10px; min-height: 32px; margin-bottom: 10px; }
 .lib-col-head h3 { margin: 0; font-size: 16px; }
+.lib-search { width: 170px; min-width: 0; flex: 0 1 170px; font: inherit; font-size: 13px; color: var(--text); background: #0e1016; border: 1px solid #272b37; border-radius: 9px; padding: 6px 10px; outline: none; }
+.lib-search::placeholder { color: var(--muted); }
+.lib-search:focus { border-color: var(--right); }
 .lib-col-head .spacer { flex: 1; }
 .lib-col > .lib-list { margin-top: 0; }
 .lib-folders-empty { font-size: 13px; padding: 20px 16px; }
