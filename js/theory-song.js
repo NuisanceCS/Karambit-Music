@@ -23,11 +23,14 @@
       if (!map.has(k)) {
         // shown close together in root position from around middle C, so the shape is easy to see
         const root = 60 + c.chord.rootPc - (c.chord.rootPc > 6 ? 12 : 0);
-        const ivs = [...new Set(c.midis.map((m) => (m - c.chord.rootPc + 120) % 12))].sort((a, b) => a - b);
+        // a chord sheet has names but no notes: build them from the chord's own intervals
+        const src = c.midis.length ? c.midis : (c.chord.iv || c.chord.pcs.map((p) => p - c.chord.rootPc)).map((i) => 60 + c.chord.rootPc + i);
+        const ivs = [...new Set(src.map((m) => (m - c.chord.rootPc + 120) % 12))].sort((a, b) => a - b);
+        const full = c.chord.full || ((P.chordName && P.chordName(src)) || {}).full || plain;
         // in the key if every note is one of the key's own (in minor, the raised 7th counts too)
         const scale = new Set((S.musicKey.minor ? L.MINOR.concat(11) : L.MAJOR).map((x) => (x + S.musicKey.tonic) % 12));
         const inKey = ivs.every((i) => scale.has((c.chord.rootPc + i) % 12));
-        map.set(k, { id: k, symbol: plain, numeral: c.numeral, count: 0, midis: ivs.map((i) => root + i), full: c.chord.full.split(',')[0], rootPc: c.chord.rootPc, also: new Set(), inKey });
+        map.set(k, { id: k, symbol: plain, numeral: c.numeral, count: 0, midis: ivs.map((i) => root + i), full: full.split(',')[0], rootPc: c.chord.rootPc, also: new Set(), inKey });
       }
       const u = map.get(k);
       u.count++;
@@ -62,6 +65,7 @@
   }
 
   function card(u) {
+    if (P.TheoryGuitar && P.TheoryGuitar.on()) return P.TheoryGuitar.songCard(u);
     const outside = !u.inKey;
     const also = [...u.also].slice(0, 3);
     return `<button class="th-card" ${L.data(u.midis)} title="Play ${esc(u.symbol)} (${esc(u.full)})">
@@ -83,7 +87,7 @@
     const tonic = L.note(key.tonicName.replace('♯', '#').replace('♭', 'b'));
     const steps = key.minor ? L.MINOR : L.MAJOR;
     const notes = L.scaleOf(tonic, steps);
-    const base = 60 + tonic.pc;
+    const base = L.baseOf(tonic.pc);
     const scaleMidis = steps.map((s) => base + s).concat(base + 12);
     const used = chordsUsed(S);
     const progs = commonProgressions(S, used);
@@ -134,6 +138,7 @@
       if (other.length) h += `<li><b>Other colours</b>: chords on the key's own steps but with a changed note, like a minor chord where the key has a major one. ${esc(eg(other))}.</li>`;
       h += '</ul>';
     }
+    if (P.TheoryGuitar && P.TheoryGuitar.on()) h += P.TheoryGuitar.capoHelper(used);
     h += `<label class="th-check"><input type="checkbox" id="thNumerals" ${S.opts.numerals ? 'checked' : ''}> Show these numbers next to the chord names on the falling notes</label>`;
     renderData = { progs };
     return h;

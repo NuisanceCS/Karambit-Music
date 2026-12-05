@@ -27,12 +27,14 @@
       "css/**",
       "js/**",
       "lib/**",
-    "samples/**",
+      "img/**",
+      "samples/**",
       "desktop/**",
       "package.json"
     ],
     "mac": {
       "category": "public.app-category.music",
+      "icon": "img/logo.png",
       "target": [
         {
           "target": "dmg",
@@ -54,6 +56,7 @@
       }
     },
     "win": {
+      "icon": "img/logo.png",
       "target": [
         {
           "target": "nsis",

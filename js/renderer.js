@@ -8,6 +8,55 @@
     good: '#3ddc84', bad: '#ff5c5c', heard: '#b48cff',
     middleC: '#a4161a',
   };
+  // The look of the falling notes. The app's own screen always uses CLASSIC; a video can pick its own
+  // (video-studio.js). CLASSIC draws exactly what the app always drew.
+  const CLASSIC = {
+    colorMode: 'hand', right: '#4f9dff', left: '#ff9a4d', single: '#4f9dff',
+    bg: 'solid', bg1: '#12141b', bg2: '#12141b', dim: 55, image: null,
+    shape: 'rounded', shaded: false, outline: true, noteGlow: 0,
+    keyGlow: 100, sparks: 0, lanes: true, bars: true, keyShade: 0, vignette: false,
+  };
+  let sty = CLASSIC;
+  let ink = '255,255,255'; // lines and text drawn on the background: white on a dark one, dark on a light one
+  let finInk = '232,234,240';
+  const toRgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  const mix = (hex, to, f) => {
+    const a = toRgb(hex), b = toRgb(to);
+    return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * f).toString(16).padStart(2, '0')).join('');
+  };
+  const lum = (hex) => { const [r, g, b] = toRgb(hex); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; };
+  // A note colour with its lighter and darker partners (the classic blue and orange keep their own)
+  const palCache = new Map();
+  function pal(hex) {
+    if (hex === COLORS.R) return { base: COLORS.R, light: COLORS.Rlight, dark: COLORS.Rdark };
+    if (hex === COLORS.L) return { base: COLORS.L, light: COLORS.Llight, dark: COLORS.Ldark };
+    let p = palCache.get(hex);
+    if (!p) palCache.set(hex, (p = { base: hex, light: mix(hex, '#ffffff', 0.55), dark: mix(hex, '#000000', 0.55) }));
+    return p;
+  }
+  // Rainbow: red at the bottom of the keyboard through to violet at the top
+  const RAINBOW = [];
+  for (let m = 0; m < 128; m++) {
+    const h = Math.max(0, Math.min(1, (m - 21) / 87)) * 290, s = 0.85, l = 0.6;
+    const f = (n) => { const k = (n + h / 30) % 12; return Math.round(255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
+    RAINBOW[m] = '#' + [f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, '0')).join('');
+  }
+  // The keyboard's colours, from the usual light keys (0) to dark grey keys (100)
+  function keyColors(shade) {
+    const f = Math.max(0, Math.min(100, shade || 0)) / 100;
+    if (!f) return { white: '#f4f4f1', black: '#1a1c22', gap: '#12141b' };
+    return { white: mix('#f4f4f1', '#2a2e39', f), black: mix('#1a1c22', '#0b0c10', f), gap: mix('#12141b', '#050608', f) };
+  }
+  let kc = keyColors(0);
+  const colorOf = (midi, hand) => (sty.colorMode === 'rainbow' ? RAINBOW[midi] : sty.colorMode === 'single' ? sty.single : hand === 'L' ? sty.left : sty.right);
+  const accentOf = () => (sty.colorMode === 'single' ? sty.single : sty.colorMode === 'rainbow' ? '#ffffff' : sty.right);
+  function useStyle(o) {
+    sty = o ? Object.assign({}, CLASSIC, o) : CLASSIC;
+    kc = keyColors(sty.keyShade);
+    const light = sty.bg !== 'picture' && lum(mix(sty.bg1, sty.bg === 'gradient' ? sty.bg2 : sty.bg1, 0.5)) > 0.55;
+    ink = light ? '0,0,0' : '255,255,255';
+    finInk = light ? '40,44,54' : '232,234,240';
+  }
   const VISIBLE_SECONDS = 3; // real seconds of music shown above the keyboard (at the normal note size)
   // "Size" stretches the falling notes: bigger means taller notes, further apart, falling faster (fewer seconds shown)
   const visibleFor = (S) => VISIBLE_SECONDS / Math.max(0.5, Math.min(3, ((S && S.opts && S.opts.noteSize) || 100) / 100));
@@ -87,6 +136,79 @@
     ctx.arcTo(x, y + h, x, y, r);
     ctx.arcTo(x, y, x + w, y, r);
     ctx.closePath();
+  }
+
+  // The background above the keys: a colour, a top-to-bottom gradient, or a picture (darkened so the notes stand out)
+  function drawBg(top) {
+    if (sty.bg === 'gradient') {
+      const gr = ctx.createLinearGradient(0, 0, 0, top);
+      gr.addColorStop(0, sty.bg1);
+      gr.addColorStop(1, sty.bg2);
+      ctx.fillStyle = gr;
+      ctx.fillRect(0, 0, W, H);
+      return;
+    }
+    ctx.fillStyle = sty.bg1;
+    ctx.fillRect(0, 0, W, H);
+    const img = sty.bg === 'picture' && sty.image;
+    if (img && img.width) {
+      const sc = Math.max(W / img.width, top / img.height); // cover the whole area, cropping what spills over
+      const iw = img.width * sc, ih = img.height * sc;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, W, top);
+      ctx.clip();
+      ctx.drawImage(img, (W - iw) / 2, (top - ih) / 2, iw, ih);
+      ctx.fillStyle = `rgba(0,0,0,${(sty.dim || 0) / 100})`;
+      ctx.fillRect(0, 0, W, top);
+      ctx.restore();
+    }
+  }
+
+  // Sparks flying up off the keys being played. g: that canvas's glow state (keeps the sparks between frames)
+  function drawSparks(g, lit, fresh, dt, keys, kbTop) {
+    const amt = sty.sparks / 100;
+    const ps = g.parts || (g.parts = []);
+    let seed = g.seed || 12345;
+    const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+    for (const [m, c] of lit) {
+      const k = keys[m];
+      if (!k) continue;
+      const want = (fresh.has(m) ? 14 : 0) * amt + dt * 45 * amt; // a burst as the key goes down, then a trickle
+      let n = Math.floor(want);
+      if (rnd() < want - n) n++;
+      for (let i = 0; i < n && ps.length < 3000; i++) {
+        ps.push({
+          x: k.x + k.w * rnd(), y: kbTop - 2 * ui, c,
+          vx: (rnd() - 0.5) * 110 * ui, vy: -(90 + rnd() * (180 + 260 * amt)) * ui,
+          life: 0, max: 0.35 + rnd() * 0.85, r: (0.9 + rnd() * 1.9) * ui,
+        });
+      }
+    }
+    g.seed = seed;
+    let j = 0;
+    for (const p of ps) {
+      p.life += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 240 * ui * dt; // they slow and fall back
+      if (p.life < p.max && p.y < kbTop) ps[j++] = p;
+    }
+    ps.length = j;
+    if (!ps.length) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.beginPath();
+    ctx.rect(0, 0, W, kbTop);
+    ctx.clip();
+    for (const p of ps) {
+      const a = 1 - p.life / p.max;
+      ctx.fillStyle = rgba(p.c, 0.9 * a);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r * (0.6 + 0.4 * a), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   const shortName = (n) => (n.name || P.noteName(n.midi)).replace(/-?\d+$/, '');
@@ -192,13 +314,19 @@
     get geometry() { return geo; },
     get visibleSeconds() { return visibleFor(P.state); },
     visibleFor,
-    // Draw one frame into another 2D context (used for video export). o: { width, height, scale, textScale, lyrics }
+    // Draw one frame into another 2D context (used for video export). o: { width, height, scale, textScale, lyrics, style }
     drawTo(c2d, S, nowMs, o) {
       const saved = [ctx, W, H, dpr, geo, barH, ui, txt, lyricsOk];
       ctx = c2d; W = o.width; H = o.height; dpr = 1; geo = null;
       lyricsOk = !!o.lyrics; ui = o.scale || 1; txt = o.textScale || 1; inVideo = true;
-      try { this.draw(S, nowMs); } finally { [ctx, W, H, dpr, geo, barH, ui, txt, lyricsOk] = saved; inVideo = false; }
+      useStyle(o.style);
+      try { this.draw(S, nowMs); } finally { [ctx, W, H, dpr, geo, barH, ui, txt, lyricsOk] = saved; inVideo = false; useStyle(null); }
     },
+    CLASSIC,
+    RAINBOW,
+    keyColors,
+    // Forget the video's key glows and sparks (before a fresh run of frames)
+    resetFx() { glows.video = { map: new Map(), last: 0 }; },
 
     draw(S, nowMs) {
       if (!W || !H) return;
@@ -219,16 +347,15 @@
       if (!geo || geo.lo !== S.range.lo || geo.hi !== S.range.hi || geo.W !== W || geo.H !== H || geo.barTop !== H - barH) geo = layout(S.range.lo, S.range.hi);
       const { keys, kbTop, kbH, barTop } = geo;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = '#12141b';
-      ctx.fillRect(0, 0, W, H);
+      drawBg(kbTop);
 
       // Lane guides: a line at every C, a faint band on black-key lanes, middle C lane tinted
-      for (let m = geo.lo; m <= geo.hi; m++) {
+      for (let m = geo.lo; sty.lanes && m <= geo.hi; m++) {
         const k = keys[m];
         if (!k) continue;
-        if (k.black) { ctx.fillStyle = 'rgba(255,255,255,0.018)'; ctx.fillRect(k.x, 0, k.w, kbTop); }
+        if (k.black) { ctx.fillStyle = `rgba(${ink},0.018)`; ctx.fillRect(k.x, 0, k.w, kbTop); }
         else if (m % 12 === 0) {
-          ctx.fillStyle = m === 60 ? 'rgba(164,22,26,0.4)' : 'rgba(255,255,255,0.07)';
+          ctx.fillStyle = m === 60 ? 'rgba(164,22,26,0.4)' : `rgba(${ink},0.07)`;
           ctx.fillRect(Math.round(k.x), 0, Math.max(1, Math.round(ui)), kbTop);
         }
       }
@@ -238,8 +365,8 @@
       const t = S.time;
       const yOf = (sec) => kbTop - (sec - t) * pps;
 
-      if (S.song && S.song.bars) {
-        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      if (S.song && S.song.bars && sty.bars) {
+        ctx.fillStyle = `rgba(${ink},0.08)`;
         for (const b of S.song.bars) {
           const y = yOf(b);
           if (y < -2 || y > kbTop) continue;
@@ -273,17 +400,24 @@
             const x = k.x + inset, w = k.w - inset * 2;
             const active = S.isActive(n);
             const isTarget = step && step.notes.includes(n) && !n.hit;
-            let fill;
-            if (!active) fill = COLORS.other;
-            else fill = COLORS[n.hand];
+            const col = active ? pal(colorOf(n.midi, n.hand)) : null;
             ctx.globalAlpha = active && (n.hit || n.state === 'missed') ? 0.45 : 1;
-            roundRect(x, yb - h, w, h, Math.min(5 * ui, w / 3));
-            ctx.fillStyle = fill;
+            roundRect(x, yb - h, w, h, sty.shape === 'square' ? Math.min(1.5 * ui, w / 3) : sty.shape === 'pill' ? w / 2 : Math.min(5 * ui, w / 3));
+            if (!active) ctx.fillStyle = COLORS.other;
+            else if (sty.shaded) { // darker at the top, brightest at the edge that meets the keys
+              const gr = ctx.createLinearGradient(0, yb - h, 0, yb);
+              gr.addColorStop(0, mix(col.base, '#000000', 0.3));
+              gr.addColorStop(0.75, col.base);
+              gr.addColorStop(1, col.light);
+              ctx.fillStyle = gr;
+            } else ctx.fillStyle = col.base;
+            if (active && sty.noteGlow > 0) { ctx.shadowColor = col.base; ctx.shadowBlur = (sty.noteGlow / 100) * 26 * ui; }
             ctx.fill();
+            ctx.shadowBlur = 0;
             if (active) {
               ctx.lineWidth = (isTarget ? 2 + pulse * 1.5 : 1) * ui;
-              ctx.strokeStyle = isTarget ? '#ffffff' : COLORS[n.hand + 'dark'];
-              ctx.stroke();
+              ctx.strokeStyle = isTarget ? '#ffffff' : col.dark;
+              if (sty.outline || isTarget) ctx.stroke();
               ctx.globalAlpha = 1;
               P.redOutline(ctx, P.noteRed([n], nowMs), ui);
             }
@@ -335,22 +469,22 @@
         const yEnd = yOf(S.song.duration + 0.25 * tempo);
         if (yEnd > -60 && yEnd < kbTop + 60) {
           const grad = ctx.createLinearGradient(W * 0.2, 0, W * 0.8, 0);
-          grad.addColorStop(0, 'rgba(232,234,240,0)');
-          grad.addColorStop(0.5, 'rgba(232,234,240,0.55)');
-          grad.addColorStop(1, 'rgba(232,234,240,0)');
+          grad.addColorStop(0, `rgba(${finInk},0)`);
+          grad.addColorStop(0.5, `rgba(${finInk},0.55)`);
+          grad.addColorStop(1, `rgba(${finInk},0)`);
           ctx.fillStyle = grad;
           ctx.fillRect(W * 0.2, Math.round(yEnd), W * 0.6, Math.max(1, Math.round(ui)));
           ctx.font = `italic 600 ${Math.max(22, Math.min(40 * ui, W / 30))}px Georgia, "Times New Roman", serif`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'bottom';
-          ctx.fillStyle = '#e8eaf0';
+          ctx.fillStyle = `rgb(${finInk})`;
           ctx.fillText('Fin.', W / 2, yEnd - 8 * ui);
         }
         ctx.restore();
       }
 
       // Hit line
-      ctx.fillStyle = S.waiting ? `rgba(79,157,255,${0.55 + 0.45 * pulse})` : 'rgba(79,157,255,0.6)';
+      ctx.fillStyle = S.waiting ? `rgba(79,157,255,${0.55 + 0.45 * pulse})` : rgba(accentOf(), 0.6);
       ctx.fillRect(0, kbTop - 3 * ui, W, 3 * ui);
 
       // Keyboard state: which keys are sounding / targeted / pressed
@@ -358,7 +492,7 @@
       if (S.song) {
         for (const n of S.song.notes) {
           if (n.start > t) break;
-          if (t < n.start + n.dur && (!S.isActive(n) || n.hit || S.mode === 'listen')) sounding.set(n.midi, n.hand);
+          if (t < n.start + n.dur && (!S.isActive(n) || n.hit || S.mode === 'listen')) sounding.set(n.midi, colorOf(n.midi, n.hand));
         }
       }
       const targets = new Map();
@@ -371,9 +505,12 @@
         const held = S.held.get(m);
         if (held !== undefined) return COLORS[held];
         if (targets.has(m)) return COLORS[targets.get(m) + (k.black ? '' : 'light')];
-        if (sounding.has(m)) return COLORS[sounding.get(m)];
-        return k.black ? '#1a1c22' : '#f4f4f1';
+        if (sounding.has(m)) return sounding.get(m);
+        return k.black ? kc.black : kc.white;
       };
+      // (the gaps between the white keys)
+      ctx.fillStyle = kc.gap;
+      ctx.fillRect(0, kbTop, W, kbH);
 
       const labelSize = (big) => Math.max(8, Math.min((big ? 15 : 11) * ui * txt, geo.ww * (big ? 0.55 : 0.42)));
       for (const pass of [false, true]) {
@@ -412,36 +549,39 @@
       }
 
       // Glow: a soft light rising off every key being played, and a bloom where it meets the hit line
-      if (S.opts.glow !== false) {
+      if (S.opts.glow !== false && (sty.keyGlow > 0 || sty.sparks > 0)) {
         const g = glows[inVideo ? 'video' : 'screen'];
         let dt = (nowMs - g.last) / 1000;
         if (!(dt >= 0 && dt < 0.5)) dt = 0.016;
         g.last = nowMs;
-        const lit = new Map();
+        const kg = sty.keyGlow / 100;
+        const lit = new Map(), fresh = new Set();
         for (let m = geo.lo; m <= geo.hi; m++) {
           const fx = S.keyFx.get(m);
           const held = S.held.get(m);
-          const c = fx && fx.until > nowMs ? COLORS[fx.kind] : held !== undefined ? COLORS[held] : sounding.has(m) ? COLORS[sounding.get(m)] : null;
+          const c = fx && fx.until > nowMs ? COLORS[fx.kind] : held !== undefined ? COLORS[held] : sounding.has(m) ? sounding.get(m) : null;
           if (c) lit.set(m, c);
         }
         for (const [m, c] of lit) {
           const cur = g.map.get(m);
+          if (!cur || cur.level < 0.35) fresh.add(m);
           g.map.set(m, { level: Math.min(1, (cur ? cur.level : 0) + dt / 0.05), color: c }); // quick to light up
         }
+        if (sty.sparks > 0) drawSparks(g, lit, fresh, dt, keys, kbTop);
         for (const [m, v] of g.map) {
           if (lit.has(m)) continue;
           v.level *= Math.exp(-dt / 0.16); // slower to fade
           if (v.level < 0.02) g.map.delete(m);
         }
-        if (g.map.size) {
+        if (g.map.size && kg > 0) {
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
           for (const [m, v] of g.map) {
             const k = keys[m];
             if (!k) continue;
-            const cx = k.x + k.w / 2, a = v.level;
-            // a column of light fading upward
-            const rise = Math.min(90 * ui, kbTop * 0.25);
+            const cx = k.x + k.w / 2, a = v.level * kg, tall = Math.max(1, kg * kg);
+            // a column of light fading upward (taller when the glow is turned up past normal)
+            const rise = Math.min(90 * ui * tall, kbTop * 0.25 * tall);
             const col = ctx.createLinearGradient(0, kbTop, 0, kbTop - rise);
             col.addColorStop(0, rgba(v.color, 0.32 * a));
             col.addColorStop(1, rgba(v.color, 0));
@@ -459,6 +599,16 @@
           }
           ctx.restore();
         }
+      }
+
+      // Vignette: the edges of the picture fall gently into shadow
+      if (sty.vignette) {
+        const cy = barTop * 0.45, r0 = Math.min(W, barTop) * 0.3, r1 = Math.hypot(W, barTop) * 0.6;
+        const vg = ctx.createRadialGradient(W / 2, cy, r0, W / 2, cy, r1);
+        vg.addColorStop(0, 'rgba(0,0,0,0)');
+        vg.addColorStop(1, 'rgba(0,0,0,0.62)');
+        ctx.fillStyle = vg;
+        ctx.fillRect(0, 0, W, barTop);
       }
 
       if (barH) drawLyrics(S, barTop, big);

@@ -18,9 +18,49 @@
     if (!at) throw new Error("Guitar Pro reading isn't available (alphaTab is missing).");
     const settings = new at.Settings();
     try {
-      return { at, settings, score: at.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(bytes), settings) };
+      const score = at.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(bytes), settings);
+      for (const tr of score.tracks) try { placeLyrics(tr); } catch (e) { console.warn('Lyrics left as they are:', e); }
+      return { at, settings, score };
     } catch (err) {
       throw new Error("This Guitar Pro file couldn't be read" + (err && err.message ? ' (' + err.message + ')' : '') + '.');
+    }
+  }
+
+  // The words go one syllable to each sung note, as Guitar Pro places them: never on a grace note, nor on a
+  // note that is only tied on from the one before (it's still the same syllable). Some files put syllables
+  // there too, and every word after it comes one note too early, more with each one: a few verses in, the
+  // second verse can be sung over the first chorus. A word found on such a note moves on to the next sung
+  // note, and the ones after it with it, until a sung note the file left without a word takes up the slack.
+  // That's done only if no word is left over at the end: first skipping grace notes and tied notes, else
+  // grace notes alone (a file whose words only fit on its tied notes means them there). Else, as written.
+  function placeLyrics(track) {
+    const st = track.staves[0];
+    if (!st) return;
+    const beats = [];
+    for (const bar of st.bars) if (bar.voices[0]) for (const b of bar.voices[0].beats) beats.push(b);
+    const silent = (b) => b.isEmpty || b.isRest || !b.notes.length;
+    const rules = [
+      (b) => silent(b) || !!b.graceType || b.notes.every((n) => n.isTieDestination),
+      (b) => silent(b) || !!b.graceType,
+    ];
+    const lines = Math.max(0, ...beats.map((b) => (b.lyrics ? b.lyrics.length : 0)));
+    for (let li = 0; li < lines; li++) {
+      const word = (b) => (b.lyrics && b.lyrics[li]) || '';
+      for (const skip of rules) {
+        if (!beats.some((b) => word(b) && skip(b))) break; // already one to a sung note
+        const placed = new Map(), wait = [];
+        for (const b of beats) {
+          if (word(b)) wait.push(word(b));
+          if (!skip(b) && wait.length) placed.set(b, wait.shift());
+        }
+        if (wait.length) continue; // words left over: try the next rule
+        for (const b of beats) {
+          const w = placed.get(b) || '';
+          if (!b.lyrics) { if (!w) continue; b.lyrics = new Array(lines).fill(''); }
+          b.lyrics[li] = w;
+        }
+        break;
+      }
     }
   }
 
@@ -82,7 +122,7 @@
     return gen.tickLookup.masterBars;
   }
 
-  function songOf(score, at, settings, trackIndex, bytes) {
+  function songOf(score, at, settings, trackIndex, bytes, lyricEdits) {
     const parts = partsOf(score);
     if (!parts.length) throw new Error('This Guitar Pro file has no part to play (only drums, or no notes).');
     const part = parts.find((p) => p.index === trackIndex) || defaultPart(parts);
@@ -116,7 +156,7 @@
       return s.sec + ((tick - s.tick) / QT) * (60 / s.bpm);
     };
 
-    const notes = [], bars = [], syls = [], measures = [];
+    const notes = [], bars = [], syls = [], measures = [], sylTicks = [], muted = [];
     const lastOf = new Map(); // alphaTab note id -> the Karambit note it last made (to stretch ties)
     const lyricStaff = (() => {
       // the words: from this part if it has them, else from whichever part does (often the vocal track)
@@ -158,7 +198,11 @@
         const t0 = mb.start + beat.playbackStart;
         const start = toSec(t0), end = toSec(t0 + beat.playbackDuration);
         for (const n of beat.notes) {
-          if (n.isDead) continue; // a muted "x" has no pitch to listen for
+          if (n.isDead) {
+            // a muted "x" has no pitch to listen for: kept apart, to be shown where it's played (song.muted)
+            muted.push({ start, dur: Math.min(0.25, Math.max(0.05, end - start)), str: nS - n.string + 1, fret: n.fret + capo });
+            continue;
+          }
           if (n.isTieDestination && n.tieOrigin && lastOf.has(n.tieOrigin.id)) {
             const k = lastOf.get(n.tieOrigin.id);
             k.dur = Math.max(k.dur, end - k.start - 0.01);
@@ -186,7 +230,10 @@
           for (const [w, piece] of text.split(/\s+/).entries()) {
             const joinNext = /-$/.test(piece);
             const clean = piece.replace(/-+$/, '');
-            if (clean) syls.push({ t: toSec(t0) + w * 0.01, end: toSec(t0 + beat.playbackDuration), text: clean, joinNext });
+            if (clean) {
+              syls.push({ t: toSec(t0) + w * 0.01, end: toSec(t0 + beat.playbackDuration), text: clean, joinNext });
+              sylTicks.push({ tick: mb.masterBar.start + beat.playbackStart + w, text: clean, joinNext }); // (where it's written, for the sheet)
+            }
           }
         }
       }
@@ -218,15 +265,30 @@
       measures,
       source: { kind: 'gp', bytes: new Uint8Array(bytes) }, // for drawing the whole tab (score view)
     };
+    if (muted.length) {
+      // A muted note written without a fret (0) is damped where the hand is: at the fret that string was last
+      // played at (or is played at next), within a couple of seconds
+      const byStr = new Map();
+      for (const n of notes) if (n.str) (byStr.get(n.str) || byStr.set(n.str, []).get(n.str)).push(n);
+      for (const m of muted) {
+        if (m.fret !== capo) continue;
+        const list = byStr.get(m.str) || [];
+        let before = null, after = null;
+        for (const n of list) { if (n.start <= m.start + 1e-6) before = n; else { after = n; break; } }
+        const pick = before && m.start - before.start < 2 ? before : after && after.start - m.start < 2 ? after : null;
+        if (pick) m.fret = pick.fret;
+      }
+      song.muted = muted.sort((a, b) => a.start - b.start || a.str - b.str);
+    }
     if (syls.length && P.lyricsOut) Object.assign(song, P.lyricsOut(syls));
-    try { pianoSheet(song, score, part.stringed ? staff : null, keyStaves, toSec); } catch (e) { console.warn('No sheet music for this part:', e); }
+    try { pianoSheet(song, score, part.stringed ? staff : null, keyStaves, sylTicks, lyricEdits); } catch (e) { console.warn('No sheet music for this part:', e); }
     return song;
   }
 
   // Sheet music for the piano, written from this part's notes (a tab becomes a grand staff: below middle C on
   // the bass staff). The bars are written once each, in the file's order, so Karambit's bar list (song.measures,
   // which points at written bars) lines up with them and repeats jump back, just as on the tab.
-  function pianoSheet(song, score, gtrStaff, keyStaves, toSec) {
+  function pianoSheet(song, score, gtrStaff, keyStaves, sylTicks, lyricEdits) {
     if (!P.midiToScore) return;
     const QT = 960, notes = [], lastOf = new Map(), timeSigs = [], keySigs = [];
     let sig = '', key = '';
@@ -263,11 +325,43 @@
       });
     }
     if (!notes.length) return;
-    const sheet = P.midiToScore({ tpq: QT, notes, timeSigs, keySigs, toSec, lyrics: [], lyricItems: null });
+    // (to the last bar: a part that stops before the song ends gets bars of rest, so the bars still line up)
+    const lastBar = score.masterBars[score.masterBars.length - 1];
+    const endTick = lastBar ? lastBar.start + (lastBar.calculateDuration ? lastBar.calculateDuration() : 0) : 0;
+    // The sheet's ticks are where things are written; a song second is where that bar is first played
+    const firstPlay = new Map();
+    for (const m of song.measures || []) if (!firstPlay.has(m.index)) firstPlay.set(m.index, m);
+    const mbs = score.masterBars;
+    const writtenSec = (tick) => {
+      let lo = 0, hi = mbs.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (mbs[mid].start <= tick) lo = mid; else hi = mid - 1; }
+      const m = firstPlay.get(mbs[lo].index);
+      if (!m) return 0;
+      const f = m.lenQ > 0 ? (tick - mbs[lo].start) / (m.lenQ * QT) : 0;
+      return m.start + f * (m.end - m.start);
+    };
+    const convert = (items) => P.midiToScore({ tpq: QT, notes, timeSigs, keySigs, toSec: writtenSec, lyrics: sylTicks, lyricItems: items, endTick });
+    let sheet = convert(lyricEdits || null);
+    if (lyricEdits && !sheet) sheet = convert(null);
     if (!sheet || sheet.measures.length < score.masterBars.length) return; // the bars wouldn't line up
     song.xml = sheet.xml;
     song.autoSheet = true;
     song.staffMap = sheet.staffCount === 2 ? [{ part: 0, staff: 1 }, { part: 0, staff: 2 }] : [{ part: 0, staff: 1 }];
+    // The words go under the notes too, and can be edited there (the lyrics editor), as for a MIDI file
+    const barLyrics = (items) => {
+      const out = P.lyricsOut ? P.lyricsOut(items.map((it) => ({ t: it.t, text: it.text, joinNext: it.joinNext, color: it.color || null, brk: it.brk }))) : {};
+      song.lyrics = out.lyrics || [];
+      song.lyricLines = out.lyricLines || [];
+    };
+    song.lyricItems = sheet.lyricItems;
+    if (lyricEdits) barLyrics(sheet.lyricItems);
+    song.applyLyrics = (items) => {
+      const sh = convert(items);
+      if (!sh) return;
+      song.xml = sh.xml;
+      song.lyricItems = sh.lyricItems;
+      barLyrics(sh.lyricItems);
+    };
   }
 
   P.GuitarPro = {
@@ -275,9 +369,10 @@
     // Every guitar part in the file: [{ index, name, strings, notes, bass }]
     parts(bytes) { return partsOf(load(bytes).score); },
     // The song for one part (trackIndex from parts(); left out: the main guitar part)
-    read(bytes, trackIndex) {
+    // opts.lyricEdits: the words as edited in Karambit (in place of the file's)
+    read(bytes, trackIndex, opts) {
       const { at, settings, score } = load(bytes);
-      return songOf(score, at, settings, trackIndex, bytes);
+      return songOf(score, at, settings, trackIndex, bytes, opts && opts.lyricEdits);
     },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

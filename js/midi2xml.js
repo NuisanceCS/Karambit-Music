@@ -345,6 +345,14 @@
     return restLyrics;
   }
 
+  // Does measure-relative position e fall on the rhythm grid of the slot it ends (so a value can stop there)?
+  function onGrid(m, staff, e) {
+    if (e >= m.len - 1e-9) return true;
+    const sl = slotAt(m, staff, e - 1e-6);
+    const r = e - sl.start;
+    return Math.abs(r - Math.round(r / sl.g) * sl.g) < 1e-6;
+  }
+
   // ---- splitting a stretch of a measure into note values
   // Returns [{len, trip, slot}] for the stretch [p, end) (measure-relative) of one staff.
   function pieces(m, staff, p, end) {
@@ -360,6 +368,8 @@
       if (Math.abs(p - bs) < 1e-9 && r >= m.beat && !longTrip) {
         for (const c of BIG) {
           if (c > r || c < m.beat) continue;
+          // (it mustn't end partway through a triplet: what's left there couldn't be written)
+          if (!onGrid(m, staff, p + c)) continue;
           if (c % m.beat === 0) { v = c; break; }
           // dotted value that ends halfway through the next beat (e.g. dotted quarter + eighth)
           const next = m.slots[staff][bi + 1];
@@ -523,11 +533,12 @@
   //      sheet strip); lyricItems are the lyrics by bar (mi), beat (q, quarter notes) and staff (g), with times
   //     tab: { tuning (lowest string first), capo, name }: a guitar tab instead, every note on the one staff with
   //     its string and fret (notes: str, 1 = the highest string, and fret, counted from the nut)
-  P.midiToScore = function ({ tpq, notes, timeSigs, keySigs, toSec, lyrics, lyricItems, tab }) {
+  //     endTick: where the music ends, when bars of rest follow the last note (else the bars stop at the last note)
+  P.midiToScore = function ({ tpq, notes, timeSigs, keySigs, toSec, lyrics, lyricItems, tab, endTick }) {
     if (!notes.length) return null;
     const toU = (tick) => (tick * D) / tpq;
     let ns = notes.map((n) => ({ midi: n.midi, on: toU(n.on), off: toU(n.off), staff: !tab && n.hand === 'L' ? 2 : 1, str: n.str, fret: n.fret }));
-    const endRaw = Math.max(...ns.map((n) => n.off));
+    const endRaw = Math.max(...ns.map((n) => n.off), endTick ? toU(endTick) : 0);
     const ms = buildMeasures(timeSigs.map((t) => ({ u: toU(t.tick), num: t.num, den: t.den })), endRaw);
 
     for (const s of [1, 2]) findArpeggios(ns.filter((n) => n.staff === s));
@@ -564,7 +575,7 @@
     }
     const used = staves.filter((l) => l.length);
     const twoStaves = used.length === 2;
-    const endU = Math.max(...ns.map((n) => n.off));
+    const endU = Math.max(...ns.map((n) => n.off), endTick ? toU(endTick) : 0);
     while (ms[ms.length - 1].start + ms[ms.length - 1].len < endU - 1e-9) {
       const last = ms[ms.length - 1];
       ms.push({ ...last, start: last.start + last.len });

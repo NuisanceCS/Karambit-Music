@@ -25,19 +25,69 @@
   let atFile = false;   // lyrics were just reset to the file's
   let redrawTimer = 0, saveTimer = 0, dirty = false;
   let drag = null;
+  let surf = null;      // where notes are picked: the sheet strip (strip) or the score page (P.ScorePage.lyrics)
+  let stripDirty = false; // words changed on the score page: the strip is drawn again when the editor closes
+
+  // The sheet strip, as a place to pick notes (the score page gives the same, P.ScorePage.lyrics)
+  const strip = {
+    get ready() { return P.Sheet.ready; },
+    findNote: (mi, q, g) => P.Sheet.findNote(mi, q, g),
+    stepNote: (n, d) => P.Sheet.stepNote(n, d),
+    noteAt: (x, y) => P.Sheet.noteAt(x, y),
+    noteRect: (n) => P.Sheet.noteRect(n),
+    view: () => $('sheetWrap').getBoundingClientRect(),
+    // bring a note into view if it's off the edge of the strip (keeping room for the popover)
+    ensureVisible(n) {
+      const r = P.Sheet.noteRect(n);
+      const w = $('sheetWrap').getBoundingClientRect();
+      if (r.x < w.left + 80 || r.x > w.right - 200) P.app.seekTo(clampTime(timeOf(n)));
+    },
+    showPending(n, text, c) {
+      const note = P.Sheet.findNote(n.mi, n.q, n.g);
+      if (!note) return;
+      const box = P.Sheet.container;
+      const key = `${n.mi}:${n.q}:${n.g}`;
+      let el = box.querySelector(`[data-pending="${key}"]`);
+      if (!el) {
+        el = document.createElement('span');
+        el.className = 'lyr-pending';
+        el.dataset.pending = key;
+        box.appendChild(el);
+      }
+      el.textContent = text;
+      el.style.left = note.x + 'px';
+      el.style.top = note.bottom + 30 + 'px';
+      el.style.color = c || '#000';
+      el.style.fontWeight = c ? '700' : '400';
+    },
+    async redraw() {
+      await P.Sheet.load($('sheet'), song);
+      P.app.sizeSheet(); // words added or removed can change the score's height
+    },
+  };
+  const onPage = () => surf && surf !== strip;
 
   const canEdit = () => S && S.song && S.song.applyLyrics && /^lib:/.test(S.songKey || '');
   const copyItems = () => (song.lyricItems || []).map((it) => ({ ...it }));
   const sameSpot = (it, n, verse) => it.mi === n.mi && it.g === n.g && Math.abs(it.q - n.q) < 1e-3 && (it.verse || 1) === verse;
 
   // ---------------------------------------------------------------- opening and closing
-  function openEditor() {
+  // page: edit on the score page (else in the sheet strip)
+  function openEditor(page) {
     if (!canEdit()) return;
-    if (!P.Sheet.ready || $('sheetWrap').classList.contains('hidden')) {
-      P.app.showToast('Turn on <b>Show sheet music</b> in Settings to edit lyrics: you pick notes in the sheet.');
-      return;
+    if (open) closeEditor();
+    if (page) {
+      if (!P.ScorePage.editable) return;
+      surf = P.ScorePage.lyrics;
+    } else {
+      if (!P.Sheet.ready || $('sheetWrap').classList.contains('hidden')) {
+        P.app.showToast('Turn on <b>Show sheet music</b> in Settings to edit lyrics: you pick notes in the sheet.');
+        return;
+      }
+      if (S.opts.sheetMin) P.app.setSheetMin(false); // you pick notes in the sheet, so bring it back
+      surf = strip;
     }
-    if (S.opts.sheetMin) P.app.setSheetMin(false); // you pick notes in the sheet, so bring it back
+    stripDirty = false;
     if (S.playing) P.app.togglePlay();
     open = true;
     song = S.song;
@@ -46,8 +96,12 @@
     atFile = false;
     S.lyricEditing = true;
     document.body.classList.add('lyr-editing');
+    document.body.classList.toggle('lyr-on-page', onPage());
     $('lyrDock').hidden = false;
-    $('lyrEditBtn').classList.add('on');
+    $('lyrDock').classList.toggle('on-page', onPage());
+    const hint = $('lyrDock').querySelector('.lyr-dock-hint');
+    hint.textContent = onPage() ? hint.dataset.page : hint.dataset.strip;
+    $(onPage() ? 'spLyrics' : 'lyrEditBtn').classList.add('on');
   }
 
   async function closeEditor() {
@@ -56,13 +110,20 @@
     hidePopover();
     open = false;
     S.lyricEditing = false;
-    document.body.classList.remove('lyr-editing');
+    document.body.classList.remove('lyr-editing', 'lyr-on-page');
     $('lyrDock').hidden = true;
     $('lyrEditBtn').classList.remove('on');
+    $('spLyrics').classList.remove('on');
     $('lyrHover').hidden = true;
     clearTimeout(redrawTimer);
     if (dirty) await redraw();
     flushSave();
+    // (changed on the score page: the strip too, now)
+    if (stripDirty && S.song === song) {
+      stripDirty = false;
+      try { await strip.redraw(); } catch (e) { console.warn('Redrawing the sheet failed', e); }
+    }
+    surf = null;
   }
 
   // ---------------------------------------------------------------- choosing a note
@@ -98,7 +159,7 @@
     colour = it ? it.color || null : pen;
     drawSwatches();
     $('lyrPop').hidden = false;
-    ensureVisible(n);
+    surf.ensureVisible(n);
     placePopover();
     input.focus();
     input.select();
@@ -106,8 +167,8 @@
 
   function step(dir) {
     if (!sel) return;
-    const here = P.Sheet.findNote(sel.mi, sel.q, sel.g);
-    const next = here && P.Sheet.stepNote(here, dir);
+    const here = surf.findNote(sel.mi, sel.q, sel.g);
+    const next = here && surf.stepNote(here, dir);
     if (next) select(next);
     else { commit(); hidePopover(); }
   }
@@ -118,12 +179,6 @@
     sel = null;
   }
 
-  // Bring a note into view if it's off the edge of the strip (keeping room for the popover)
-  function ensureVisible(n) {
-    const r = P.Sheet.noteRect(n);
-    const w = $('sheetWrap').getBoundingClientRect();
-    if (r.x < w.left + 80 || r.x > w.right - 200) P.app.seekTo(clampTime(timeOf(n)));
-  }
   const clampTime = (t) => Math.max(0, Math.min(t, song.duration || t));
 
   // ---------------------------------------------------------------- changing words
@@ -144,7 +199,7 @@
       const map = (song.staffMap || [])[sel.g] || {};
       const it = { ...(old || {}), mi: sel.mi, q: sel.q, g: sel.g, verse: sel.verse, part: map.part, staff: map.staff, text, joinNext: join, color: colour };
       if (old) items[i] = it; else items.push(it);
-      showPending(sel, text, colour);
+      surf.showPending(sel, text, colour);
     }
     change(items);
     // a word over silence can be nudged onto the beat's rhythm when it's written out: follow it there
@@ -200,35 +255,15 @@
     P.Library.saveLyrics(libId, atFile ? null : song.lyricItems).catch((e) => console.warn('Saving lyrics failed', e));
   }
   async function redraw() {
-    if (!dirty || !song) return;
+    if (!dirty || !song || !surf) return;
     dirty = false;
     if (S.song !== song) return;
+    if (onPage()) stripDirty = true;
     try {
-      await P.Sheet.load($('sheet'), song);
-      P.app.sizeSheet(); // words added or removed can change the score's height
+      await surf.redraw();
     } catch (e) {
-      console.warn('Redrawing the sheet failed', e);
+      console.warn('Redrawing the music failed', e);
     }
-  }
-
-  // A word typed since the last redraw shows straight away as a label under its note
-  function showPending(n, text, c) {
-    const note = P.Sheet.findNote(n.mi, n.q, n.g);
-    if (!note) return;
-    const box = P.Sheet.container;
-    const key = `${n.mi}:${n.q}:${n.g}`;
-    let el = box.querySelector(`[data-pending="${key}"]`);
-    if (!el) {
-      el = document.createElement('span');
-      el.className = 'lyr-pending';
-      el.dataset.pending = key;
-      box.appendChild(el);
-    }
-    el.textContent = text;
-    el.style.left = note.x + 'px';
-    el.style.top = note.bottom + 30 + 'px';
-    el.style.color = c || '#000';
-    el.style.fontWeight = c ? '700' : '400';
   }
 
   // ---------------------------------------------------------------- colours
@@ -270,10 +305,10 @@
   function placePopover() {
     const pop = $('lyrPop');
     if (pop.hidden || !sel) return;
-    const n = P.Sheet.findNote(sel.mi, sel.q, sel.g);
+    const n = surf.findNote(sel.mi, sel.q, sel.g);
     if (!n) return;
-    const r = P.Sheet.noteRect(n);
-    const w = $('sheetWrap').getBoundingClientRect();
+    const r = surf.noteRect(n);
+    const w = surf.view();
     const pw = pop.offsetWidth || 300, ph = pop.offsetHeight || 120;
     let left = r.x - pw / 2;
     left = Math.max(8, Math.min(left, window.innerWidth - pw - 8));
@@ -281,15 +316,15 @@
     pop.style.left = left + 'px';
     pop.style.top = top + 'px';
     pop.style.setProperty('--arrow', r.x - left + 'px');
-    const vis = r.x > w.left && r.x < w.right;
+    const vis = r.x > w.left && r.x < w.right && r.bottom > w.top && r.top < w.bottom;
     pop.style.visibility = vis ? 'visible' : 'hidden';
     markNote($('lyrSel'), n, w);
   }
   function markNote(el, n, w) {
     if (!n) { el.hidden = true; return; }
-    const r = P.Sheet.noteRect(n);
-    w = w || $('sheetWrap').getBoundingClientRect();
-    if (r.x < w.left || r.x > w.right) { el.hidden = true; return; }
+    const r = surf.noteRect(n);
+    w = w || surf.view();
+    if (r.x < w.left || r.x > w.right || r.bottom < w.top || r.top > w.bottom) { el.hidden = true; return; }
     el.hidden = false;
     const half = n.rest ? 9 : 13; // spots over silence sit closer together
     el.classList.toggle('rest', !!n.rest);
@@ -302,7 +337,7 @@
   // the Edit lyrics button sits at the left of the lyrics bar (or just above the keyboard when there's no bar)
   function placeButton() {
     const btn = $('lyrEditBtn');
-    const show = canEdit() && P.Sheet.ready && S.instrument !== 'guitar';
+    const show = canEdit() && P.Sheet.ready && S.instrument !== 'guitar' && !P.ScorePage.open;
     if (btn.hidden === show) btn.hidden = !show;
     if (!show) return;
     const g = P.Renderer.geometry;
@@ -322,11 +357,17 @@
         hidePopover();
         open = false;
         S.lyricEditing = false;
-        document.body.classList.remove('lyr-editing');
+        document.body.classList.remove('lyr-editing', 'lyr-on-page');
         $('lyrDock').hidden = true;
         $('lyrEditBtn').classList.remove('on');
+        $('spLyrics').classList.remove('on');
         $('lyrHover').hidden = true;
+        surf = null;
       }
+      // the score page was closed (or opened over the strip being edited)
+      if (open && (onPage() ? !P.ScorePage.open : P.ScorePage.open)) closeEditor();
+      const pb = $('spLyrics'), pageShow = canEdit() && P.ScorePage.editable;
+      if (pb.hidden === pageShow) pb.hidden = !pageShow;
       if (open) placePopover();
     }
     requestAnimationFrame(tick);
@@ -361,35 +402,48 @@
       return a != null && b != null && b - a > 5 ? (b - a) * P.Sheet.scale : 120;
     };
     wrap.addEventListener('pointermove', (e) => {
-      if (!open) return;
+      if (!open || onPage()) return;
       if (drag) {
         const dx = e.clientX - drag.x;
         if (Math.abs(dx) > 5) drag.moved = true;
         if (drag.moved) { P.app.seekTo(clampTime(drag.t - dx / drag.pps)); $('lyrHover').hidden = true; return; }
       }
-      markNote($('lyrHover'), P.Sheet.noteAt(e.clientX, e.clientY));
+      markNote($('lyrHover'), strip.noteAt(e.clientX, e.clientY));
     });
     wrap.addEventListener('pointerleave', () => ($('lyrHover').hidden = true));
     wrap.addEventListener('pointerdown', (e) => {
-      if (!open || e.button !== 0) return;
+      if (!open || onPage() || e.button !== 0) return;
       drag = { x: e.clientX, t: S.time, pps: pxPerSec(), moved: false };
       wrap.setPointerCapture(e.pointerId);
     });
     wrap.addEventListener('pointerup', (e) => {
-      if (!open || !drag) return;
+      if (!open || onPage() || !drag) return;
       const moved = drag.moved;
       drag = null;
       if (moved) return;
-      const n = P.Sheet.noteAt(e.clientX, e.clientY);
+      const n = strip.noteAt(e.clientX, e.clientY);
       if (n) select(n);
       else { commit(); hidePopover(); }
     });
     wrap.addEventListener('wheel', (e) => {
-      if (!open) return;
+      if (!open || onPage()) return;
       e.preventDefault();
       const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       P.app.seekTo(clampTime(S.time + d / pxPerSec()));
     }, { passive: false });
+
+    // ...and on the score page: click a note (the page scrolls as usual)
+    const pg = $('spWrap');
+    pg.addEventListener('pointermove', (e) => { if (open && onPage()) markNote($('lyrHover'), surf.noteAt(e.clientX, e.clientY)); });
+    pg.addEventListener('pointerleave', () => ($('lyrHover').hidden = true));
+    pg.addEventListener('click', (e) => {
+      if (!open || !onPage()) return;
+      const n = surf.noteAt(e.clientX, e.clientY);
+      if (n) select(n);
+      else { commit(); hidePopover(); }
+    });
+    $('scorePage').addEventListener('scroll', () => { if (open && onPage()) $('lyrHover').hidden = true; }, { passive: true });
+    $('spLyrics').onclick = () => { $('spLyrics').blur(); if (open && onPage()) closeEditor(); else openEditor(true); };
 
     window.addEventListener('keydown', (e) => {
       if (!open || e.target === input) return;

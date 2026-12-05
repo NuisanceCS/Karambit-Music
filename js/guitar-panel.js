@@ -173,6 +173,11 @@
     $('gpClose').onclick = hide;
     window.addEventListener('keydown', (e) => { if (open && e.code === 'Escape') { hide(); e.stopImmediatePropagation(); } }, true);
     $('settingsBtn').addEventListener('click', () => { if (open) hide(); });
+    // clicking anywhere outside the panel closes it
+    document.addEventListener('pointerdown', (e) => {
+      const t = e.target;
+      if (open && t instanceof Element && !t.closest('#gtrPanel, #gtrBtn, .modal, .modal-box, .toast, #toast')) hide();
+    }, true);
     $('gpTuning').onchange = () => {
       const v = $('gpTuning').value;
       const t = P.Guitar.TUNINGS.find((x) => x.id === v);

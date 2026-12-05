@@ -58,14 +58,14 @@
     const root = note(mRoot);
     const sc = SCALES.find((s) => s.id === mScale) || SCALES[1];
     const notes = spell(root, sc);
-    const base = 60 + root.pc;
+    const base = L.baseOf(root.pc);
     const midis = sc.steps.map((s) => base + s).concat(base + 12);
     const chip = (s) => `<button data-mscale="${s.id}" class="${s.id === sc.id ? 'on' : ''}">${esc(s.name)}</button>`;
     let rel = '';
     if (MODE_OF[sc.id] && sc.id !== 'ionian') {
       const parentPc = (root.pc - L.MAJOR[MODE_OF[sc.id] - 1] + 12) % 12;
       const parent = L.ROOTS.find((r) => r.pc === parentPc);
-      rel = `<p class="th-dim th-steps">Same white-and-black keys as <b>${esc(nameOf(parent))} major</b>, just starting on its ${['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th'][MODE_OF[sc.id]]} note.</p>`;
+      rel = `<p class="th-dim th-steps">${P.TheoryGuitar && P.TheoryGuitar.on() ? 'Same notes as' : 'Same white-and-black keys as'} <b>${esc(nameOf(parent))} major</b>, just starting on its ${['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th'][MODE_OF[sc.id]]} note.</p>`;
     }
     let h = `<div class="th-bar"><span class="th-dim">Root:</span>${rootChips(mRoot, 'mroot')}</div>
       <div class="th-bar"><span class="th-dim th-lbl">The seven modes</span><div class="th-chips">${SCALES.filter((s) => s.group === 'mode').map(chip).join('')}</div></div>
@@ -92,6 +92,12 @@
           return `<button class="th-mode-row${id === sc.id ? ' on' : ''}" ${data(mm)} data-scale="1" data-pick="${id}">
             <span class="th-mode-name">${esc(m.name)}</span><span class="th-formula">${esc(formula(m))}</span><span class="th-dim">${esc(m.mood)}</span><span class="th-mode-play">▶</span></button>`;
         }).join('')}</div>`;
+    } else if ((sc.id === 'minpent' || sc.id === 'majpent' || sc.id === 'blues') && P.TheoryGuitar && P.TheoryGuitar.on()) {
+      h += `<h4 class="th-h">Try it</h4><ul class="th-list">
+        <li>On the guitar this scale is learned as <b>box shapes</b>, five of them, covering the whole neck. <a href="#" data-go="gscales" data-gscale="${sc.id}" data-gpc="${root.pc}">See the ${esc(nameOf(root))} ${esc(sc.name.toLowerCase())} boxes →</a></li>
+        <li>Over a ${esc(nameOf(root))}${sc.id === 'majpent' ? '' : 'm'} chord (or a backing track in ${esc(nameOf(root))}), any of these notes in any order sounds good. Start and end your phrases on ${esc(nameOf(root))}.</li>
+        ${sc.id === 'blues' ? `<li>Over a 12-bar blues in ${esc(nameOf(root))}, this one scale works for the whole thing. Bend the 4th up toward the blue note.</li>` : ''}
+      </ul>`;
     } else if (sc.id === 'minpent' || sc.id === 'majpent' || sc.id === 'blues') {
       h += `<h4 class="th-h">Try it</h4><ul class="th-list">
         <li>The <b>black keys alone</b> are a pentatonic scale: G♭ major pentatonic, or E♭ minor pentatonic if you treat E♭ as home.</li>
@@ -298,10 +304,11 @@
 
   function renderIntervals() {
     const root = note(ivRoot);
-    const base = 60 + root.pc - (root.pc > 7 ? 12 : 0);
+    const gtr = P.TheoryGuitar && P.TheoryGuitar.on();
+    const base = gtr ? L.baseOf(root.pc) : 60 + root.pc - (root.pc > 7 ? 12 : 0);
     return `<div class="th-explain th-narrow">
         <h3>Intervals</h3>
-        <p>An <b>interval</b> is the distance between two notes. It's measured in <b>half steps</b>: one key to the very next key, black or white.</p>
+        <p>An <b>interval</b> is the distance between two notes. It's measured in <b>half steps</b>: ${gtr ? 'one fret to the next on the same string.' : 'one key to the very next key, black or white.'}</p>
         <p>The <b>number</b> counts letter names, including both ends (C up to E is C-D-E, so a 3rd). The <b>quality</b> (major, minor, perfect) tells you the exact size. Linking each interval to a tune you know is the quickest way to recognise them by ear. Test yourself in <a href="#" data-go="ear">Ear training</a>.</p>
       </div>
       <div class="th-bar"><span class="th-dim">Starting note:</span>${rootChips(ivRoot, 'ivroot')}</div>

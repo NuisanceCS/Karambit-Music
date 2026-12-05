@@ -149,7 +149,8 @@
     const x0 = a.pts[0].x;
     const next = measures[i + 1];
     const x1 = next && runs[i + 1] === runs[i] && index[next.index] ? index[next.index].pts[0].x : a.endX;
-    const f = m.end > m.start ? Math.max(0, Math.min(1, (t - m.start) / (m.end - m.start))) : 0;
+    // before the first bar (the count-in) the line runs on backwards at the first bar's speed, so the music slides in
+    const f = m.end > m.start ? Math.max(i ? 0 : -Infinity, Math.min(1, (t - m.start) / (m.end - m.start))) : 0;
     return x0 + f * (x1 - x0);
   }
 
@@ -191,12 +192,17 @@
         drawMeasureNumbers: true,
         renderSingleHorizontalStaffline: true,
         disableCursor: true,
+        autoGenerateMultipleRestMeasuresFromRestMeasures: false,
       });
       await osmd.load(song.xml);
       osmd.zoom = 0.75;
       // OSMD starts a second row once the line passes 32767 px (a canvas limit); the SVG has no such
       // limit, and the strip needs one row, so long pieces stay on one line
       osmd.EngravingRules.SheetMaximumWidth = 1e7;
+      // every bar drawn as its own bar: OSMD would fold a run of empty bars into one multi-bar rest, and the
+      // folded bars have no place on the line to scroll to (the strip slid back to the start there)
+      osmd.EngravingRules.RenderMultipleRestMeasures = false;
+      osmd.EngravingRules.AutoGenerateMultipleRestMeasuresFromRestMeasures = false;
       osmd.render();
       buildIndex();
       buildNotes();
@@ -210,6 +216,7 @@
     // Exact: it follows the notes, so it speeds up and slows down with them.
     xAt(t) {
       if (!ready || !measures.length) return null;
+      if (t < measures[0].start) return this.xAt(measures[0].start) + linX(0, t) - linX(0, measures[0].start); // the count-in
       const m = measures[measureIndexAt(t)];
       const tt = Math.max(m.start, Math.min(t, m.end));
       const q = m.end > m.start ? ((tt - m.start) / (m.end - m.start)) * m.lenQ : 0;

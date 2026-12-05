@@ -36,7 +36,7 @@
   async function parseBuffer(buf, opts = {}) {
     const magic = String.fromCharCode(...new Uint8Array(buf.slice(0, 4)));
     if (P.GuitarPro && P.GuitarPro.isGuitarPro(opts.name, new Uint8Array(buf.slice(0, 32)))) {
-      return { kind: 'gp', song: P.GuitarPro.read(buf, opts.track) };
+      return { kind: 'gp', song: P.GuitarPro.read(buf, opts.track, { lyricEdits: opts.lyricEdits || null }) };
     }
     if (magic === 'MThd') return { kind: 'midi', song: P.parseMidi(buf, opts) };
     if (magic.startsWith('PK')) return { kind: 'xml', song: await P.parseMxl(buf, opts) };

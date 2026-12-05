@@ -6,6 +6,11 @@
   const $ = (id) => document.getElementById(id);
 
   const RES = { 720: [1280, 720], 1080: [1920, 1080], 1440: [2560, 1440], 2160: [3840, 2160] };
+  // The picture's size: the resolution is its short side; wide (16:9), square, or tall (9:16, for phones)
+  function dims(res, format) {
+    const [w, h] = RES[res];
+    return format === 'tall' ? [h, w] : format === 'square' ? [h, h] : [w, h];
+  }
   const RES_NAME = { 720: '720p', 1080: '1080p', 1440: '1440p', 2160: '4K' };
   const HOLD = 1.4;        // seconds the title is fully shown, with the first notes waiting near the top
   const FADE = 0.6;        // then the title fades while the notes start to fall (HOLD + FADE = the 2 s intro)
@@ -14,13 +19,17 @@
   const END_FADE = 1.0;    // ...and fade to black over the last second
   const BLACK_IN = 0.35;   // fade in from black at the very start
   const AUDIO_BPS = 192000;
+  const APP_LINK = 'github.com/NuisanceCS/Karambit-Music'; // shown under the logo on the intro
   const UI_FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
 
   const opts = Object.assign(
-    { res: 1080, fps: 30, intro: true, sheet: true, names: true, chords: false, lyrics: true, logo: true, sheetSize: 'large', info: true },
+    { res: 1080, fps: 30, intro: true, sheet: true, names: true, chords: false, lyrics: true, logo: true, sheetPct: 24, info: true, format: 'wide', fit: 'all' },
     JSON.parse(localStorage.getItem('keyfall.export') || '{}'),
   );
   const saveOpts = () => localStorage.setItem('keyfall.export', JSON.stringify(opts));
+  // the sheet music / tab strip's share of the video's height, in % (it used to be small / medium / large)
+  if (!(opts.sheetPct >= 10 && opts.sheetPct <= 40)) opts.sheetPct = { small: 14, medium: 19, large: 24 }[opts.sheetSize] || 24;
+  delete opts.sheetSize;
 
   // Bits per second for the picture: about YouTube's recommended upload rates.
   const videoBitrate = (w, h, fps) => Math.round(w * h * fps * (fps > 30 ? 0.1 : 0.13));
@@ -71,9 +80,8 @@
   }
 
   // The score, pre-drawn at video size in strips of up to 4096 px.
-  // The sheet strip's share of the video's height
-  const SHEET_SIZES = { small: 0.14, medium: 0.19, large: 0.24 };
-  async function sheetStrip(W, H, s, size) {
+  // pct: the strip's share of the video's height (its shorter side, so square and tall videos match)
+  async function sheetStrip(W, H, s, pct) {
     const snap = P.state.instrument === 'guitar' ? null : P.Sheet.snapshot();
     if (!snap || !snap.width || !snap.height) return null;
     const img = await loadImage(snap.markup);
@@ -95,8 +103,8 @@
     }
     if (top < 0) return null;
     const inkH = bottom - top + 1;
-    const stripH = Math.round(H * (SHEET_SIZES[size] || SHEET_SIZES.large));
-    const scale = Math.min((stripH * 0.86) / inkH, 2.6 * s);
+    const stripH = Math.round((Math.min(W, H) * pct) / 100);
+    const scale = Math.min((stripH * 0.86) / inkH, 2.6 * s * Math.max(1, pct / 24));
     const yOff = (stripH - inkH * scale) / 2 - top * scale;
     const fullW = Math.ceil(snap.width * scale);
     const tiles = [];
@@ -112,23 +120,35 @@
     return { stripH, scale, tiles };
   }
 
+  // Has this guitar song a tab to show: fret numbers for its notes, or a chord sheet?
+  function hasTab(song, S) {
+    if (!song) return false;
+    if (song.chordList && song.chordList.length && (song.chordOnly || (S.gtr && S.gtr.view === 'chords'))) return true;
+    return song.notes.some((n) => n.str != null);
+  }
+
   async function makeFrames(cfg) {
     const { W, H, song, pl } = cfg;
-    const s = H / 1080;
-    const strip = cfg.sheet ? await sheetStrip(W, H, s, cfg.sheetSize) : null;
-    const stripH = strip ? strip.stripH : 0;
+    const s = Math.min(W, H) / 1080;
+    const pct = cfg.sheetPct || 24;
+    // a guitar song gets its tab (fret numbers on the strings, or the chord names) in the strip instead
+    const tab = cfg.sheet && P.state.instrument === 'guitar' && P.state.gtr && hasTab(song, P.state)
+      ? { stripH: Math.round((Math.min(W, H) * pct) / 100) } : null;
+    if (tab) tab.scale = tab.stripH / P.TabStrip.naturalHeight(P.state);
+    const strip = cfg.sheet && !tab ? await sheetStrip(W, H, s, pct) : null;
+    const stripH = strip ? strip.stripH : tab ? tab.stripH : 0;
     const scene = new OffscreenCanvas(W, H - stripH);
     const sceneCtx = scene.getContext('2d');
     const base = new OffscreenCanvas(W, H);
     const baseCtx = base.getContext('2d');
     const out = new OffscreenCanvas(W, H);
     const g = out.getContext('2d');
-    const logo = cfg.logo ? await loadImage(cfg.logoMarkup) : null;
+    const logo = cfg.logo ? await loadPicture(cfg.logoSrc).catch(() => null) : null;
 
     // A clean copy of the song for drawing: every note in its hand's colour, none marked as played
     const notes = song.notes.map((n) => ({ ...n, hit: false, state: null }));
     const VS = {
-      range: { lo: 21, hi: 108 }, tempo: pl.tempo, time: pl.tStart, mode: 'listen', waiting: false,
+      range: cfg.fit === 'song' ? songRange(song) : { lo: 21, hi: 108 }, tempo: pl.tempo, time: pl.tStart, mode: 'listen', waiting: false,
       song: { ...song, notes }, currentStep: null,
       opts: { names: cfg.names, chords: cfg.chords, lyrics: true }, chords: cfg.chords ? cfg.chordList : null,
       keyFx: new Map(), held: new Map(), isActive: () => true, steps: [], stepIdx: 0, strumTimes: [],
@@ -163,7 +183,20 @@
         baseCtx.fillRect(0, stripH - Math.max(1, Math.round(s)), W, Math.max(1, Math.round(s)));
       }
       VS.time = t;
-      P.Renderer.drawTo(sceneCtx, VS, v * 1000, { width: W, height: H - stripH, scale: s, textScale: 1.35, lyrics: cfg.lyrics });
+      if (tab) {
+        // (the tab is drawn at its own size, then fills the strip's height)
+        baseCtx.save();
+        baseCtx.beginPath();
+        baseCtx.rect(0, 0, W, stripH);
+        baseCtx.clip();
+        P.TabStrip.drawInto(baseCtx, VS, playheadX, tab.scale, W, stripH);
+        baseCtx.restore();
+        baseCtx.fillStyle = 'rgba(181,84,27,0.7)';
+        baseCtx.fillRect(playheadX - 1.5 * s, Math.round(4 * s), 3 * s, stripH - Math.round(8 * s));
+        baseCtx.fillStyle = '#262a35';
+        baseCtx.fillRect(0, stripH - Math.max(1, Math.round(s)), W, Math.max(1, Math.round(s)));
+      }
+      P.Renderer.drawTo(sceneCtx, VS, v * 1000, { width: W, height: H - stripH, scale: s, textScale: 1.35, lyrics: cfg.lyrics, style: VS.instrument === 'guitar' ? null : cfg.style });
       baseCtx.drawImage(scene, 0, stripH);
       if (cfg.info) drawInfo(t);
     }
@@ -193,7 +226,8 @@
       g2.save();
       g2.textAlign = 'left';
       g2.textBaseline = 'top';
-      g2.shadowColor = 'rgba(0,0,0,0.75)';
+      const light = !VS.instrument && cfg.style && P.Video.isLightStyle(cfg.style);
+      g2.shadowColor = light ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.75)';
       g2.shadowBlur = 8 * s;
       g2.font = `600 ${30 * s}px ${UI_FONT}`;
       let title = infoTitle;
@@ -202,12 +236,24 @@
         while (title.length > 1 && g2.measureText(title + '…').width > maxW) title = title.slice(0, -1);
         title = title.trimEnd() + '…';
       }
-      g2.fillStyle = '#e8eaf0';
+      g2.fillStyle = light ? '#1c1f27' : '#e8eaf0';
       g2.fillText(title, x, y);
       g2.font = `400 ${21 * s}px ${UI_FONT}`;
-      g2.fillStyle = '#a9b0c0';
+      g2.fillStyle = light ? '#4a5060' : '#a9b0c0';
       g2.fillText(bits.join(' · '), x, y + 42 * s);
+      const credit = cfg.introText && cfg.introText.credit; // "Sheet music by …"
+      if (credit) {
+        g2.font = `italic 400 ${19 * s}px ${UI_FONT}`;
+        g2.fillText(fit(g2, credit, maxW), x, y + 74 * s);
+      }
       g2.restore();
+    }
+
+    // shorten a line of text with … to fit a width
+    function fit(c, text, maxW) {
+      if (c.measureText(text).width <= maxW) return text;
+      while (text.length > 1 && c.measureText(text + '…').width > maxW) text = text.slice(0, -1);
+      return text.trimEnd() + '…';
     }
 
     function chip(text, x, y, h) {
@@ -240,7 +286,7 @@
       g.fillRect(0, 0, W, H);
 
       const I = cfg.introText;
-      const blockH = 22 * s + 22 * s + 110 * s + (I.subtitle ? 22 * s + 44 * s : 0) + (I.chips.length ? 40 * s + 2 * s + 34 * s + 46 * s : 0);
+      const blockH = 22 * s + 22 * s + 110 * s + (I.subtitle ? 22 * s + 44 * s : 0) + (I.chips.length ? 40 * s + 2 * s + 34 * s + 46 * s : 0) + (I.credit ? 30 * s + 30 * s : 0);
       let y = H / 2 - blockH / 2;
       g.textAlign = 'center';
       g.textBaseline = 'top';
@@ -282,15 +328,33 @@
         const widths = I.chips.map((c) => g.measureText(c).width + 44 * s);
         let x = W / 2 - (widths.reduce((p, q) => p + q, 0) + gap * (widths.length - 1)) / 2;
         for (const c of I.chips) x += chip(c, x, y, h) + gap;
+        y += h;
+      }
+      if (I.credit) { // who made the sheet music, under everything else
+        y += 30 * s;
+        g.font = `italic 400 ${24 * s}px ${UI_FONT}`;
+        g.fillStyle = '#9aa1b2';
+        g.textAlign = 'center';
+        g.textBaseline = 'top';
+        g.fillText(fit(g, I.credit, W * 0.84), W / 2, y);
       }
       if (logo) {
-        const ls = 34 * s, lx = 44 * s, ly = H - 36 * s - ls;
+        // the logo, with the name and (smaller, under it) where to get the app
+        const ls = 64 * s, lx = 44 * s, ly = H - 36 * s - ls;
+        g.save();
+        g.beginPath();
+        g.roundRect(lx, ly, ls, ls, 12 * s);
+        g.clip();
         g.drawImage(logo, lx, ly, ls, ls);
-        g.font = `600 ${24 * s}px ${UI_FONT}`;
-        g.fillStyle = '#8b92a2';
+        g.restore();
         g.textAlign = 'left';
-        g.textBaseline = 'middle';
-        g.fillText('Karambit', lx + ls + 12 * s, ly + ls / 2 + s);
+        g.textBaseline = 'alphabetic';
+        g.font = `600 ${34 * s}px ${UI_FONT}`;
+        g.fillStyle = '#8b92a2';
+        g.fillText('Karambit', lx + ls + 14 * s, ly + 32 * s);
+        g.font = `400 ${18 * s}px ${UI_FONT}`;
+        g.fillStyle = '#6f7688';
+        g.fillText(APP_LINK, lx + ls + 15 * s, ly + 58 * s);
       }
       g.restore();
     }
@@ -298,6 +362,7 @@
     let heldFrame = false; // the title frames before the notes move are all the same
     return {
       W, H,
+      reset() { heldFrame = false; P.Renderer.resetFx(); }, // (the style changed, or the preview jumped)
       draw(v) {
         const still = cfg.intro && v < HOLD && v >= BLACK_IN;
         if (!(still && heldFrame)) {
@@ -328,7 +393,8 @@
 
   // ---------------------------------------------------------------- encoding
   async function pickVideoConfig(W, H, fps) {
-    const level = H <= 720 ? (fps > 30 ? '20' : '1F') : H <= 1080 ? (fps > 30 ? '2A' : '28') : H <= 1440 ? (fps > 30 ? '33' : '32') : fps > 30 ? '34' : '33';
+    const short = Math.min(W, H); // (a tall picture has as many pixels as the wide one)
+    const level = short <= 720 ? (fps > 30 ? '20' : '1F') : short <= 1080 ? (fps > 30 ? '2A' : '28') : short <= 1440 ? (fps > 30 ? '33' : '32') : fps > 30 ? '34' : '33';
     const bitrate = videoBitrate(W, H, fps);
     for (const profile of ['6400', '4D00', '4200']) {
       for (const bitrateMode of ['constant', 'variable']) {
@@ -354,7 +420,7 @@
   }
   async function runExport(cfg, progress, me) {
     const S = P.state, song = S.song;
-    const [W, H] = RES[cfg.res];
+    const [W, H] = dims(cfg.res, cfg.format);
     const fps = cfg.fps;
     const pl = plan(song, S.tempo, cfg.intro);
     const check = () => { if (me.cancelled) throw new Error('cancelled'); };
@@ -394,7 +460,8 @@
 
     // 2. Pictures
     progress(0.07, 'Drawing the video…');
-    const frames = await makeFrames({ ...cfg, W, H, song, pl, chordList: S.chords, logoMarkup: logoMarkup() });
+    const frames = await makeFrames({ ...cfg, W, H, song, pl, chordList: S.chords, logoSrc: logoSrc() });
+    frames.reset();
     let verr = null;
     const venc = new VideoEncoder({ output: (c, m) => mux.addVideo(c, m), error: (e) => (verr = e) });
     venc.configure(vcfg);
@@ -426,12 +493,13 @@
     return { blob, seconds: pl.total };
   }
 
-  function logoMarkup() {
-    const svg = document.querySelector('.brand svg').cloneNode(true);
-    svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    svg.setAttribute('width', '96');
-    svg.setAttribute('height', '96');
-    return svg.outerHTML;
+  // the app's logo (a picture file next to the page)
+  const logoSrc = () => 'img/logo.png';
+  // (read as data, so drawing it never marks the video's canvas as holding an outside picture)
+  async function loadPicture(src) {
+    const r = await fetch(src);
+    if (!r.ok) throw new Error("The logo couldn't be loaded.");
+    return createImageBitmap(await r.blob());
   }
 
   function download(blob, name) {
@@ -445,19 +513,14 @@
   }
   const safeName = (t) => (t || 'Karambit video').replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Karambit video';
 
-  // ---------------------------------------------------------------- dialog
-  function seg(id, key, parse) {
-    const el = $(id);
-    const sync = () => el.querySelectorAll('button').forEach((b) => b.classList.toggle('on', parse(b.dataset.v) === opts[key]));
-    el.onclick = (e) => {
-      const b = e.target.closest('button');
-      if (!b) return;
-      opts[key] = parse(b.dataset.v);
-      saveOpts();
-      sync();
-      updateEstimate();
-    };
-    sync();
+  // The keys a song needs: its lowest and highest notes plus 3 keys either side (white keys at the edges)
+  function songRange(song) {
+    if (!song.notes.length) return { lo: 21, hi: 108 };
+    let lo = Math.max(21, Math.min(...song.notes.map((n) => n.midi)) - 3);
+    let hi = Math.min(108, Math.max(...song.notes.map((n) => n.midi)) + 3);
+    if (P.isBlack(lo)) lo--;
+    if (P.isBlack(hi)) hi++;
+    return { lo, hi };
   }
 
   // How many bytes a second of this song's video really takes: encode a few 2-second stretches of it.
@@ -466,14 +529,15 @@
   async function measureRate(key, cfg) {
     if (rateCache.has(key)) return rateCache.get(key);
     const S = P.state, song = S.song;
-    const [W, H] = RES[cfg.res], fps = cfg.fps;
+    const [W, H] = dims(cfg.res, cfg.format), fps = cfg.fps;
     const pl = plan(song, S.tempo, false);
     const vcfg = await pickVideoConfig(W, H, fps);
-    const frames = await makeFrames({ ...cfg, intro: false, logo: false, W, H, song, pl, chordList: S.chords, logoMarkup: '' });
+    const frames = await makeFrames({ ...cfg, intro: false, logo: false, W, H, song, pl, chordList: S.chords, logoSrc: '' });
+    frames.reset();
     let bytes = 0, err = null;
     const enc = new VideoEncoder({ output: (c) => (bytes += c.byteLength), error: (e) => (err = e) });
     enc.configure(vcfg);
-    const gop = fps * 2, spots = H > 1440 ? [0.35, 0.7] : [0.25, 0.5, 0.75];
+    const gop = fps * 2, spots = Math.min(W, H) > 1440 ? [0.35, 0.7] : [0.25, 0.5, 0.75];
     let i = 0;
     for (const f of spots) {
       const v0 = BLACK_IN + f * (pl.musicEnd - BLACK_IN);
@@ -493,108 +557,19 @@
     return rate;
   }
 
-  let estSeq = 0;
-  async function updateEstimate() {
-    const S = P.state;
-    if (!S.song) return;
-    const pl = plan(S.song, S.tempo, opts.intro);
-    const seq = ++estSeq;
-    $('vxSize').textContent = 'working it out…';
-    $('vxLen').innerHTML = `MP4 · ${RES_NAME[opts.res]} at ${opts.fps} fps · ${fmtTime(pl.total)} long` +
-      `<br>${opts.intro ? '2 s intro + ' : ''}song at ${Math.round(S.tempo * 100)}% speed`;
-    const sheet = opts.sheet && !$('vxSheet').disabled;
-    const lyrics = opts.lyrics && !$('vxLyrics').disabled;
-    const key = [S.song.title, S.song.notes.length, S.tempo, opts.res, opts.fps, sheet, opts.names, opts.chords, lyrics, opts.sheetSize, opts.info].join('|');
-    await new Promise((r) => setTimeout(r, 150)); // let quick clicks settle first
-    if (seq !== estSeq || job) return;
-    try {
-      const rate = await measureRate(key, { res: opts.res, fps: opts.fps, sheet, names: opts.names, chords: opts.chords, lyrics, sheetSize: opts.sheetSize, info: opts.info, musicKey: S.musicKey });
-      if (seq !== estSeq) return;
-      $('vxSize').textContent = 'about ' + fmtSize(rate * pl.total * 1.1 + (AUDIO_BPS / 8) * pl.total);
-    } catch (e) {
-      if (seq !== estSeq) return;
-      const [W, H] = RES[opts.res];
-      $('vxSize').textContent = 'up to ' + fmtSize(((videoBitrate(W, H, opts.fps) + AUDIO_BPS) * pl.total) / 8);
-    }
+  // Is this style's background light (so text on it should be dark)?
+  function isLightStyle(st) {
+    if (!st || st.bg === 'picture') return false;
+    const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; };
+    return (lum(st.bg1) + lum(st.bg === 'gradient' ? st.bg2 : st.bg1)) / 2 > 0.55;
   }
 
-  // The sheet size row only matters when the video has sheet music
-  const syncSheetSize = () => $('vxSheetSizeRow').classList.toggle('off', !$('vxSheet').checked || $('vxSheet').disabled);
-  function open() {
-    const S = P.state;
-    if (!S.song) { P.app.showToast('Open a song first, then export it as a video.', 4000); return; }
-    if (S.playing) P.app.togglePlay();
-    const hasSheet = S.instrument !== 'guitar' && !!P.Sheet.snapshot();
-    $('vxTitle').value = defaultTitle(S.song);
-    const i = S.song.info || {};
-    $('vxSubtitle').value = i.composer || i.arranger || '';
-    const sel = $('vxSound');
-    sel.innerHTML = '';
-    for (const [k, name] of Object.entries(P.Synth.voices)) sel.add(new Option(name, k));
-    sel.value = P.Synth.voice;
-    for (const [id, key] of [['vxIntro', 'intro'], ['vxSheet', 'sheet'], ['vxNames', 'names'], ['vxChords', 'chords'], ['vxLyrics', 'lyrics'], ['vxLogo', 'logo'], ['vxInfo', 'info']]) {
-      const el = $(id);
-      el.checked = !!opts[key];
-      el.onchange = () => { opts[key] = el.checked; saveOpts(); updateEstimate(); $('vxTitleRows').classList.toggle('off', !opts.intro); syncSheetSize(); };
-    }
-    const hasLyrics = !!(S.song.lyrics && S.song.lyrics.length);
-    $('vxLyrics').disabled = !hasLyrics;
-    if (!hasLyrics) $('vxLyrics').checked = false;
-    $('vxSheet').disabled = !hasSheet;
-    if (!hasSheet) $('vxSheet').checked = false;
-    $('vxSheetNote').hidden = hasSheet;
-    syncSheetSize();
-    $('vxTitleRows').classList.toggle('off', !opts.intro);
-    $('vxForm').hidden = false;
-    $('vxWork').hidden = true;
-    updateEstimate();
-    $('videoDlg').hidden = false;
-  }
-
-  async function start() {
-    const S = P.state;
-    const cfg = {
-      res: opts.res, fps: opts.fps, intro: opts.intro, logo: opts.intro && opts.logo,
-      sheet: opts.sheet && !$('vxSheet').disabled, names: opts.names, chords: opts.chords,
-      sheetSize: opts.sheetSize, info: opts.info, musicKey: S.musicKey,
-      lyrics: opts.lyrics && !$('vxLyrics').disabled,
-      sound: $('vxSound').value,
-      introText: { kicker: 'Piano tutorial', title: $('vxTitle').value.trim() || defaultTitle(S.song), subtitle: $('vxSubtitle').value.trim(), chips: songFacts(S.song, S.tempo) },
-    };
-    $('vxForm').hidden = true;
-    $('vxWork').hidden = false;
-    const bar = $('vxBar'), msg = $('vxMsg');
-    const progress = (f, text) => { bar.style.width = (f * 100).toFixed(1) + '%'; msg.textContent = text; };
-    const t0 = performance.now();
-    try {
-      const { blob } = await exportVideo(cfg, progress);
-      const name = safeName(cfg.introText.title) + '.mp4';
-      download(blob, name);
-      $('videoDlg').hidden = true;
-      const took = Math.round((performance.now() - t0) / 1000);
-      P.app.showToast(`Saved <b>${name.replace(/</g, '&lt;')}</b> (${fmtSize(blob.size)}) to your Downloads folder. It took ${took < 60 ? took + ' s' : fmtTime(took)}.`, 8000);
-    } catch (e) {
-      if (e.message !== 'cancelled') {
-        console.error(e);
-        P.app.showToast("The video couldn't be made: " + e.message, 9000);
-      }
-      $('videoDlg').hidden = true;
-    } finally {
-      job = null;
-    }
-  }
-
-  function wire() {
-    seg('vxRes', 'res', Number);
-    seg('vxFps', 'fps', Number);
-    seg('vxSheetSize', 'sheetSize', String);
-    $('videoBtn').onclick = open;
-    $('vxCancel').onclick = () => ($('videoDlg').hidden = true);
-    $('vxGo').onclick = start;
-    $('vxStop').onclick = () => { if (job) job.cancelled = true; };
-  }
-
-  P.Video = { open, exportVideo, plan, wire, _makeFrames: makeFrames }; // (_makeFrames: for previewing frames while testing)
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
-  else wire();
+  P.Video = {
+    hasTab,
+    opts, saveOpts, RES, RES_NAME, AUDIO_BPS, HOLD, FADE, BLACK_IN,
+    dims, plan, songTimeAt, songFacts, defaultTitle, makeFrames, exportVideo, measureRate, videoBitrate,
+    logoSrc, download, safeName, fmtTime, fmtSize, isLightStyle,
+    get busy() { return !!job; },
+    cancel() { if (job) job.cancelled = true; },
+  };
 })();

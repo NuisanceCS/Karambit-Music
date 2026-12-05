@@ -97,14 +97,17 @@
   function applyMix() {
     if (!synth || !score || !midiReady) return;
     const S = st(), mutes = mutesFor(), mine = S.baseSong.gp.part, others = bandLevel();
+    const semis = (S.baseSong.transpose && S.baseSong.transpose.semis) || 0; // the song moved to another key: the band moves with it
     for (const tr of score.tracks) {
       const off = mutes.has(tr.index) || (tr.index === mine && S.mode !== 'listen');
       const vol = tr.index === mine ? 1 : others;
+      const tp = tr.staves.some((s) => s.isPercussion) ? 0 : semis;
       for (const ch of new Set([tr.playbackInfo.primaryChannel, tr.playbackInfo.secondaryChannel])) {
         const was = applied.get(ch) || {};
         if (was.off !== off) synth.setChannelMute(ch, off);
         if (was.vol !== vol) synth.setChannelVolume(ch, vol);
-        applied.set(ch, { off, vol });
+        if ((was.tp || 0) !== tp && synth.setChannelTranspositionPitch) synth.setChannelTranspositionPitch(ch, tp);
+        applied.set(ch, { off, vol, tp });
       }
     }
   }

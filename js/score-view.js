@@ -14,22 +14,24 @@
     const b = S.baseSong;
     if (!b) return null;
     if (b.chordOnly) return { kind: 'chords' };
+    const tt = b.transpose ? ':t' + b.transpose.semis + '/' + b.transpose.fifths : ''; // (a transposed song draws its own)
     if (!b.measures || !b.measures.length) return null;
     // the guitar, with no tab in the file that fits: Karambit's own (the notes on the fretboard, as tab)
     const kt = ownTab(S);
     if (kt) return { kind: 'score', bytes: kt.bytes, tracks: null, key: kt.key, measures: kt.measures };
     // a guitar part on the piano: the piano version written from its notes (a grand staff)
     const gtrPart = b.gp && (b.gp.parts.find((p) => p.index === b.gp.part) || {}).stringed !== false;
-    if (b.source && b.source.kind === 'gp' && S.instrument === 'piano' && gtrPart && b.xml)
-      return { kind: 'score', bytes: new TextEncoder().encode(b.xml), tracks: null, key: (S.songKey || b.title) + ':gpxml' + b.gp.part };
+    // (transposed, the file itself is in the old key: its sheet music as moved by Karambit instead)
+    if (b.source && b.source.kind === 'gp' && S.instrument === 'piano' && (gtrPart || b.transpose) && b.xml)
+      return { kind: 'score', bytes: new TextEncoder().encode(b.xml), tracks: null, key: (S.songKey || b.title) + ':gpxml' + b.gp.part + tt };
     if (b.source && b.source.kind === 'gp') return { kind: 'score', bytes: b.source.bytes, tracks: [b.gp.part], key: (S.songKey || b.title) + ':gp' + b.gp.part };
-    if (b.xml) return { kind: 'score', bytes: new TextEncoder().encode(b.xml), tracks: null, key: (S.songKey || b.title) + ':xml' + b.xml.length };
+    if (b.xml) return { kind: 'score', bytes: new TextEncoder().encode(b.xml), tracks: null, key: (S.songKey || b.title) + ':xml' + b.xml.length + tt };
     return null;
   }
   // The file's own tab fits: it has strings and frets, for this tuning and capo
   function fileTabFits(S) {
     const b = S.baseSong, g = S.gtr;
-    if (!b || !g || !b.notes.some((n) => n.str)) return false;
+    if (!b || !g || !b.notes.some((n) => n.str) || (b.transpose && b.transpose.semis)) return false; // (moved notes aren't where the file's tab puts them)
     return P.Guitar.sameTuning((b.guitar && b.guitar.tuning) || P.Guitar.TUNINGS[0].notes, g.tuning) && g.capo === ((b.guitar && b.guitar.capo) || 0);
   }
   // Karambit's own tab, written from the notes on the fretboard (a piano piece's chosen hand, or a tab moved to
@@ -82,7 +84,7 @@
       xml: out.xml,
       bytes: new TextEncoder().encode(out.xml),
       measures: ms.map((m, i) => ({ ...m, index: i })),
-      key: (S.songKey || S.baseSong.title) + ':own:' + hand + ':' + S.gtr.tuning.join(',') + ':' + S.gtr.capo + ':' + notes.length,
+      key: (S.songKey || S.baseSong.title) + ':own:' + hand + ':' + S.gtr.tuning.join(',') + ':' + S.gtr.capo + ':' + notes.length + (S.baseSong.transpose ? ':t' + S.baseSong.transpose.semis + '/' + S.baseSong.transpose.fifths : ''),
     };
     return song._ownTab;
   }
@@ -106,6 +108,7 @@
       this.api = null;
       this.bars = new Map(); // written bar index -> { x, w, y, h, sys, beats: [{ tick, x }], dur }
       this.systems = [];
+      this.spots = [];
       this.ready = false;
       this.key = '';
     }
@@ -170,6 +173,9 @@
         try { score = at.importer.ScoreLoader.loadScoreFromBytes(src.bytes, new at.Settings()); } catch (err) { console.warn('alphaTab could not read the score', err); resolve(false); return; }
         // Karambit's own tab is written as tab only; "Notes + tab" wants the notes above it too
         if (src.measures && this.o.profile === 'scoretab') for (const tr of score.tracks) for (const s of tr.staves) s.showStandardNotation = true;
+        // every bar drawn as its own bar, even where the file asks for empty bars to be folded into one
+        // multi-bar rest: the folded bars would have no place on the drawing to follow the song to
+        if (score.stylesheet) { score.stylesheet.multiTrackMultiBarRest = false; score.stylesheet.perTrackMultiBarRest = null; }
         const api = new at.AlphaTabApi(this.host, this.settings());
         this.api = api;
         let done = false;
@@ -193,6 +199,7 @@
       const api = this.api, bl = api.boundsLookup;
       this.bars.clear();
       this.systems = [];
+      this.spots = [];
       if (!bl) return;
       const mbs = api.score.masterBars;
       for (const sys of bl.staffSystems) {
@@ -207,6 +214,18 @@
           const r = mb.realBounds;
           const m = mbs[mb.index];
           this.bars.set(mb.index, { x: r.x, w: r.w, y: sb.y, h: sb.h, sys: this.systems.length - 1, beats: clean, dur: m ? m.calculateDuration() : 3840 });
+          // every note and rest, for the lyrics editor: written bar (mi), beat (q, quarter notes), part and staff
+          for (const bb of mb.bars) {
+            const bar = bb.bar, rb = bb.realBounds;
+            if (!bar || !bar.staff) continue;
+            for (const b of bb.beats) {
+              const beat = b.beat;
+              if (!beat || beat.graceType) continue;
+              const q = Math.round((beat.playbackStart / 960) * 1e4) / 1e4;
+              this.spots.push({ mi: mb.index, part: bar.staff.track.index, staff: bar.staff.index + 1, q, rest: !!beat.isRest,
+                x: b.onNotesX || b.visualBounds.x + b.visualBounds.w / 2, top: rb.y, bottom: rb.y + rb.h });
+            }
+          }
         }
       }
     }
@@ -278,7 +297,8 @@
     $('spDark').setAttribute('aria-pressed', String(dark));
   }
 
-  async function build() {
+  // keep: drawing again after the words changed (stays where the reader is on the page)
+  async function build(keep) {
     const st = S();
     const src = sourceOf(st);
     $('spMsg').textContent = '';
@@ -296,9 +316,10 @@
     }
     if (src.kind === 'chords') { buildChords(); return; }
     const key = src.key + (st.instrument === 'guitar' ? ':g' : ':p') + ':' + profile() + (st.opts.scoreDark ? ':dark' : '');
-    if (page && page.ready && page.key === key) { $('spWrap').hidden = false; placeBoxes(); return; }
+    if (page && page.ready && page.key === key && !keep) { $('spWrap').hidden = false; placeBoxes(); colourLyrics(); return; }
     building = true;
-    $('spMsg').textContent = 'Drawing the ' + (st.instrument === 'guitar' ? 'tab' : 'sheet music') + '…';
+    const scrollTop = $('scorePage').scrollTop;
+    if (!keep) $('spMsg').textContent = 'Drawing the ' + (st.instrument === 'guitar' ? 'tab' : 'sheet music') + '…';
     $('spWrap').hidden = false;
     if (!page) page = new AtScore($('spScore'), { dark: !!st.opts.scoreDark, profile: profile(), scale: st.opts.scoreZoom || 1, onReady: () => placeBoxes() });
     page.o.dark = !!st.opts.scoreDark;
@@ -309,9 +330,117 @@
     if (!ok) { $('spWrap').hidden = true; $('spMsg').textContent = "This score couldn't be drawn, but you can still play it from the practice screen."; return; }
     $('spMsg').textContent = '';
     placeBoxes();
+    colourLyrics();
+    if (keep) { $('scorePage').scrollTop = scrollTop; return; }
     lastAutoY = null;
     frame(true);
   }
+
+  // ---------------------------------------------------------------- the words on the page, for the lyrics editor
+  // Lyrics are edited by staff (g: the place in song.staffMap), written bar (mi) and beat (q)
+  function staffIndex(part, staff) {
+    const map = (S().song && S().song.staffMap) || [];
+    const g = map.findIndex((m) => m.part === part && m.staff === staff);
+    return g >= 0 ? g : staff - 1;
+  }
+  let spotList = null, spotsOf = null;
+  function spots() {
+    if (!page || !page.ready) return [];
+    if (spotsOf === page.spots) return spotList;
+    // one spot per staff and beat (a note rather than a rest, where voices share a beat)
+    const byKey = new Map();
+    for (const sp of page.spots) {
+      const n = { mi: sp.mi, g: staffIndex(sp.part, sp.staff), q: sp.q, x: sp.x, top: sp.top, bottom: sp.bottom, rest: sp.rest };
+      const k = n.mi + ':' + n.g + ':' + n.q, had = byKey.get(k);
+      if (!had || (had.rest && !n.rest)) byKey.set(k, n);
+    }
+    spotList = [...byKey.values()].sort((a, b) => a.g - b.g || a.mi - b.mi || a.q - b.q);
+    spotsOf = page.spots;
+    return spotList;
+  }
+  const findSpot = (mi, q, g) => spots().find((n) => n.mi === mi && n.g === g && Math.abs(n.q - q) < 1e-3) || null;
+  // Words given a colour in the editor: colour their text on the page (alphaTab draws them in the default colour)
+  function colourLyrics() {
+    const items = ((S().song && S().song.lyricItems) || []).filter((it) => it.color);
+    if (!items.length || !page || !page.ready || S().instrument === 'guitar') return;
+    const surf = page.surface(), sr = surf.getBoundingClientRect();
+    const texts = [...surf.querySelectorAll('text')].map((t) => {
+      const r = t.getBoundingClientRect();
+      return { t, word: t.textContent.trim().replace(/-$/, ''), x: r.left - sr.left + r.width / 2, y: r.top - sr.top + r.height / 2 };
+    }).filter((x) => x.word);
+    for (const it of items) {
+      const n = findSpot(it.mi, it.q, it.g || 0);
+      if (!n) continue;
+      let best = null, bd = 40;
+      for (const x of texts) {
+        if (x.word !== it.text || x.y < n.bottom - 4 || x.y > n.bottom + 90) continue;
+        const d = Math.abs(x.x - n.x);
+        if (d < bd) { bd = d; best = x; }
+      }
+      if (best) { best.t.setAttribute('fill', it.color); best.t.style.fill = it.color; best.t.style.fontWeight = '700'; }
+    }
+  }
+  // What the lyrics editor needs from the page (as P.Sheet gives it for the strip)
+  const lyricSurface = {
+    get ready() { return !!(open && page && page.ready && !building && !$('spWrap').hidden && $('spChords').hidden); },
+    findNote: findSpot,
+    // the note after (step 1) or before (step -1) on the same staff (rests only when stepping from a rest)
+    stepNote(n, step) {
+      const list = spots().filter((m) => m.g === n.g && (n.rest || !m.rest || (m.mi === n.mi && Math.abs(m.q - n.q) < 1e-3)));
+      const i = list.findIndex((m) => m.mi === n.mi && Math.abs(m.q - n.q) < 1e-3);
+      return i < 0 ? null : list[i + step] || null;
+    },
+    noteAt(cx, cy) {
+      if (!page || !page.ready) return null;
+      const r = page.surface().getBoundingClientRect(), x = cx - r.left, y = cy - r.top;
+      let hit = null, best = Infinity;
+      for (const n of spots()) {
+        const dy = y < n.top - 20 ? n.top - 20 - y : y > n.bottom + 50 ? y - n.bottom - 50 : 0;
+        const dx = Math.abs(n.x - x);
+        if (dy > 30 || dx > 30) continue;
+        const d = dx + dy * 3;
+        if (d < best) { best = d; hit = n; }
+      }
+      return hit;
+    },
+    noteRect(n) {
+      const r = page.surface().getBoundingClientRect();
+      return { x: r.left + n.x, top: r.top + n.top, bottom: r.top + n.bottom };
+    },
+    view() { return $('scorePage').getBoundingClientRect(); },
+    ensureVisible(n) {
+      const sc = $('scorePage'), v = sc.getBoundingClientRect(), r = this.noteRect(n);
+      const head = $('scorePage').querySelector('.sp-head').offsetHeight;
+      if (r.top < v.top + head + 20 || r.bottom > v.bottom - 200) {
+        programmatic = true;
+        sc.scrollBy({ top: r.top - v.top - head - sc.clientHeight * 0.25 });
+        setTimeout(() => { programmatic = false; }, 100);
+      }
+    },
+    // a word typed since the last redraw, shown straight away under its note
+    showPending(n, text, c) {
+      const wrap = $('spWrap'), off = offset();
+      const key = `${n.mi}:${n.q}:${n.g}`;
+      let el = wrap.querySelector(`[data-pending="${key}"]`);
+      if (!el) {
+        el = document.createElement('span');
+        el.className = 'lyr-pending on-page';
+        el.dataset.pending = key;
+        wrap.appendChild(el);
+      }
+      el.textContent = text;
+      el.style.left = off.x + n.x + 'px';
+      el.style.top = off.y + n.bottom + 22 + 'px';
+      el.style.color = c || '';
+      el.style.fontWeight = c ? '700' : '400';
+    },
+    async redraw() {
+      if (!open) return;
+      await build(true);
+      $('spWrap').querySelectorAll('.lyr-pending').forEach((e) => e.remove());
+    },
+    element: () => $('spWrap'),
+  };
 
   // A box behind each line of music
   function placeBoxes() {
@@ -593,7 +722,7 @@
     $('spPart').onchange = async () => { $('spPart').blur(); await P.app.setPart($('spPart').value); if (open) build(); };
     $('spPart').addEventListener('keydown', (e) => e.stopPropagation());
     $('spWrap').addEventListener('click', (e) => {
-      if (!page || !page.ready) return;
+      if (!page || !page.ready || (P.LyricsEditor && P.LyricsEditor.open)) return;
       const s = page.surface().getBoundingClientRect();
       playFrom(page.timeAt(barsOf(S()), e.clientX - s.left, e.clientY - s.top, S().time));
     });
@@ -612,6 +741,9 @@
     // a different song (or part) was opened
     songChanged() { lastChord = lastSyl = -1; if (open) build(); },
     sourceOf,
+    lyrics: lyricSurface,
+    // the page shows sheet music whose words can be edited (piano)
+    get editable() { return !!(open && S().instrument !== 'guitar' && lyricSurface.ready); },
   };
 
   // ---------------------------------------------------------------- the tab strip above the fretboard
@@ -647,13 +779,18 @@
     },
     // Where song time t is along the strip (its own pixels): exactly, at its notes
     xAt(st, t) {
+      const ms = st.baseSong && barsOf(st);
+      if (ms && ms.length && t < ms[0].start) { // the count-in: as far before the first note as scrolling goes
+        const x0 = this.xAt(st, ms[0].start), a = this.scrollAt(st, t, true), b = this.scrollAt(st, ms[0].start, true);
+        return x0 == null || a == null || b == null ? null : x0 + a - b;
+      }
       const p = strip && strip.ready && st.baseSong && strip.posAt(barsOf(st), t);
       return p ? p.x : null;
     },
     // A steadier position for scrolling (as the piano's sheet music does): even speed through each bar, with
     // changes of speed blended over about a second, so uneven spacing (long rests, busy bars) doesn't jerk the
     // strip along. Repeats still jump back, as they must. Also what dragging the strip follows.
-    scrollAt(st, t) {
+    scrollAt(st, t, exact) {
       if (!strip || !strip.ready || !st.baseSong) return null;
       const ms = barsOf(st);
       if (!ms || !ms.length) return null;
@@ -668,10 +805,12 @@
         if (!b) return null;
         const nb = i + 1 < ms.length && runs[i + 1] === runs[i] ? strip.bars.get(ms[i + 1].index) : null;
         const x1 = nb ? nb.x : b.x + b.w;
-        const f = m.end > m.start ? Math.max(0, Math.min(1, (tt - m.start) / (m.end - m.start))) : 0;
+        // before the first bar (the count-in) it runs on backwards at the first bar's speed, so the tab slides in
+        const f = m.end > m.start ? Math.max(i ? 0 : -Infinity, Math.min(1, (tt - m.start) / (m.end - m.start))) : 0;
         return b.x + f * (x1 - b.x);
       };
       const i0 = idx(t), run = runs[i0];
+      if (exact) return lin(i0, t);
       const N = 8, W = 0.6; // samples each side, seconds each side
       let sum = 0, wsum = 0;
       for (let k = -N; k <= N; k++) {

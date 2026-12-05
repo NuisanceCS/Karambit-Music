@@ -88,8 +88,12 @@
   // A chord on a root: its spelled notes and the keys to show / play (root position from the root near middle C)
   function chord(root, type) {
     const base = 60 + root.pc;
-    return { symbol: symbolOf(root, type.sym), names: type.tones.map(([s, d]) => nameOf(above(root, s, d))), midis: type.tones.map(([s]) => base + s), root: base };
+    return { symbol: symbolOf(root, type.sym), sym: type.sym, names: type.tones.map(([s, d]) => nameOf(above(root, s, d))), midis: type.tones.map(([s]) => base + s), root: base };
   }
+  // In guitar mode (theory-guitar.js), chords show as chord boxes and scales on the neck instead of piano keys
+  const G = () => (P.TheoryGuitar && P.TheoryGuitar.on() ? P.TheoryGuitar : null);
+  // Where a scale starts: from middle C on the piano; on the guitar from the low E up (E2 to D♯3: first position)
+  const baseOf = (pc) => (G() ? 40 + ((pc + 8) % 12) : 60 + pc);
 
   // ---------------------------------------------------------------- scales
   const MAJOR = [0, 2, 4, 5, 7, 9, 11], MINOR = [0, 2, 3, 5, 7, 8, 10];
@@ -128,7 +132,7 @@
       const rootMidi = base + ((r.pc - notes[0].pc + 12) % 12);
       let prev = rootMidi;
       const midis = pick.map((n, k) => { if (!k) return rootMidi; let m = prev + ((n.pc - prev % 12 + 12) % 12 || 12); prev = m; return m; });
-      return { numeral: numeral(i, sym), symbol: symbolOf(r, sym === 'augMaj7' ? '+maj7' : sym), quality, names: pick.map(nameOf), midis, root: rootMidi };
+      return { numeral: numeral(i, sym), symbol: symbolOf(r, sym === 'augMaj7' ? '+maj7' : sym), sym, quality, names: pick.map(nameOf), midis, root: rootMidi };
     });
   }
 
@@ -137,6 +141,8 @@
   // A small keyboard with the given keys lit (the root darker). Shows from the C or F at/below `from`
   // far enough to fit `to`.
   function keys(midis, root, from, to) {
+    const g = G();
+    if (g) return g.neckFor(midis, root);
     let lo = from - ((from % 12) >= 5 ? (from % 12) - 5 : from % 12);
     let hi = Math.max(to, lo + 16);
     while (BLACK.has(hi % 12)) hi++;
@@ -305,6 +311,8 @@
   const data = (midis) => `data-play="${midis.join(',')}"`;
 
   function chordCard(c, extra = '') {
+    const g = G();
+    if (g) return g.chordCard(c, extra);
     return `<button class="th-card" ${data(c.midis)} title="Play ${esc(c.symbol)}">
       ${extra}<span class="th-sym">${esc(c.symbol)}</span>
       <span class="th-notes">${c.names.map(esc).join(' ')}</span>
@@ -317,7 +325,7 @@
     if (!keysList.includes(keyName)) keyName = keysList[0];
     const tonic = note(keyName);
     const notes = scaleOf(tonic, mode === 'major' ? MAJOR : MINOR);
-    const base = 60 + tonic.pc;
+    const base = baseOf(tonic.pc);
     const scaleMidis = (mode === 'major' ? MAJOR : MINOR).map((s) => base + s).concat(base + 12);
     const rel = mode === 'major' ? nameOf(notes[5]) : nameOf(notes[2]);
     const relKey = mode === 'major' ? rel.replace('♯', '#').replace('♭', 'b') : rel.replace('♯', '#').replace('♭', 'b');
@@ -341,7 +349,7 @@
       </div>
       <div class="th-degrees">${notes.map((n, i) => `<button ${data([scaleMidis[i]])} title="Play ${esc(nameOf(n))}"><span class="th-deg">${i + 1}</span>${esc(nameOf(n))}</button>`).join('')}</div>
       ${keys(scaleMidis, base, base, base + 12)}
-      <p class="th-dim th-steps">${mode === 'major' ? 'Pattern: whole, whole, half, whole, whole, whole, half.' : 'Natural minor pattern: whole, half, whole, whole, half, whole, whole.'}</p>
+      <p class="th-dim th-steps">${mode === 'major' ? 'Pattern: whole, whole, half, whole, whole, whole, half.' : 'Natural minor pattern: whole, half, whole, whole, half, whole, whole.'}${G() ? ` On the guitar a whole step is two frets, a half step one. <a href="#" data-go="gscales" data-gscale="${mode}" data-gpc="${tonic.pc}">See it up the whole neck →</a>` : ''}</p>
     </div>
     <h4 class="th-h">Chords in ${esc(nameOf(tonic))} ${mode}</h4>
     <p class="th-dim">Built from the scale's own notes, one on each step. Roman numerals show the step: capitals are major, small letters minor, ° diminished.</p>
@@ -388,13 +396,22 @@
       ['circle', 'Circle of fifths'], ['intervals', 'Intervals'], ['rhythm', 'Rhythm'], ['markings', 'Markings & symbols']]],
     ['Practice', [['reading', 'Note reading'], ['ear', 'Ear training'], ['tap', 'Rhythm tap-along']]],
   ];
+  // In guitar mode: the guitar's own sections, a note-finding drill, and no piano-only sections
+  const NAV_GUITAR = [
+    ['Your song', [['song', 'This song']]],
+    ['Guitar', [['gneck', 'Notes on the neck'], ['gscales', 'Scale shapes'], ['gshapes', 'Chord shapes up the neck'], ['gtab', 'Reading tab']]],
+    ['Learn', [['scales', 'Scales & keys'], ['modes', 'Modes & more scales'], ['chords', 'All chords'],
+      ['circle', 'Circle of fifths'], ['intervals', 'Intervals'], ['rhythm', 'Rhythm'], ['markings', 'Markings & symbols']]],
+    ['Practice', [['gfind', 'Find the note'], ['reading', 'Note reading'], ['ear', 'Ear training'], ['tap', 'Rhythm tap-along']]],
+  ];
+  const nav = () => (G() ? NAV_GUITAR : NAV);
   const EXTRA = {};
   const addTab = (id, impl) => { EXTRA[id] = impl; };
   const BUILT_IN = { scales: renderScales, circle: renderCircle, chords: renderChords };
   let shownTab = null;
 
   function renderNav() {
-    $('thTabs').innerHTML = NAV.map(([group, items]) => `<div class="th-nav-group">${esc(group)}</div>` +
+    $('thTabs').innerHTML = nav().map(([group, items]) => `<div class="th-nav-group">${esc(group)}</div>` +
       items.map(([id, label]) => `<button data-tab="${id}" role="tab" class="${id === tab ? 'on' : ''}">${esc(label)}</button>`).join('')).join('');
   }
 
@@ -402,7 +419,7 @@
     const body = $('thBody');
     stopProgression();
     if (shownTab && shownTab !== tab && EXTRA[shownTab] && EXTRA[shownTab].leave) EXTRA[shownTab].leave();
-    if (!BUILT_IN[tab] && !EXTRA[tab]) tab = 'scales';
+    if ((!BUILT_IN[tab] && !EXTRA[tab]) || !nav().some(([, items]) => items.some(([id]) => id === tab))) tab = 'scales';
     shownTab = tab;
     body.innerHTML = BUILT_IN[tab] ? BUILT_IN[tab]() : EXTRA[tab].render();
     if (EXTRA[tab] && EXTRA[tab].after) EXTRA[tab].after(body);
@@ -436,7 +453,13 @@
       const x = EXTRA[tab];
       if (x && x.click && x.click(e, e.target.closest('button, a, [data-pc]'))) return;
       const link = e.target.closest('[data-go]');
-      if (link) { e.preventDefault(); if (link.dataset.gokey) { mode = link.dataset.gomode; keyName = link.dataset.gokey; } go(link.dataset.go); return; }
+      if (link) {
+        e.preventDefault();
+        if (link.dataset.gokey) { mode = link.dataset.gomode; keyName = link.dataset.gokey; }
+        if (link.dataset.gscale && P.TheoryGuitar) P.TheoryGuitar.pickScale(link.dataset.gscale, +link.dataset.gpc);
+        go(link.dataset.go);
+        return;
+      }
       const seg = e.target.closest('.th-circle .seg');
       if (seg) { // a key on the circle: make it home and hear its chord
         cIdx = +seg.dataset.pos;
@@ -490,7 +513,7 @@
     get isOpen() { return isOpen(); },
     get tab() { return tab; },
     // shared pieces for the other theory files
-    lib: { stopSound, LETTERS, NAT, ACC, BLACK, ROOTS, FAMILIES, MAJOR, MINOR, ROMAN, note, nameOf, above, chord, symbolOf, scaleOf, diatonic, keySignature, keys, playChord, playScale, chordCard, data, esc, pretty },
+    lib: { stopSound, baseOf, LETTERS, NAT, ACC, BLACK, ROOTS, FAMILIES, MAJOR, MINOR, ROMAN, note, nameOf, above, chord, symbolOf, scaleOf, diatonic, keySignature, keys, playChord, playScale, chordCard, data, esc, pretty },
     _test: { chord, scaleOf, note, diatonic, FAMILIES, ROOTS, MAJOR, MINOR, nameOf, keySignature },
   };
 })();

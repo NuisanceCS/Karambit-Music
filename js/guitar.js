@@ -428,6 +428,7 @@
   function prepare(song, settings, view, detected) {
     const { tuning, capo, frets } = settings;
     const g = { ...song, guitarReady: true, tuningUsed: tuning.slice(), capoUsed: capo };
+    g.muted = null; // (only where the file's own strings and frets are kept, below)
     if (song.chordOnly) {
       g.chordList = song.chordList.map((c) => ({ ...c }));
       g.notes = chordNotes(g.chordList, tuning, capo);
@@ -452,11 +453,12 @@
       return g;
     }
     // keep the file's own strings and frets when it was written for this tuning (and no capo was added)
-    const own = song.notes.filter((n) => n.str);
+    const own = song.notes.filter((n) => n.str && n.fret != null); // (a transposed song's notes have lost their frets)
     if (own.length && sameTuning(song.guitar && song.guitar.tuning ? song.guitar.tuning : TUNINGS[0].notes, tuning) && capo === (song.guitar && song.guitar.capo || 0)) {
       // a notation staff and a tab staff of the same music: keep only the tab copy
       const tabbed = new Set(own.map((n) => Math.round(n.start * 100) + ':' + n.midi));
       g.notes = song.notes.filter((n) => n.str || !tabbed.has(Math.round(n.start * 100) + ':' + n.midi)).map((n) => ({ ...n, hand: 'R' }));
+      if (song.muted) g.muted = song.muted; // the file's muted notes (x): shown where they're played
       const rest = g.notes.filter((n) => !n.str);
       if (rest.length) {
         const placed = fingerNotes(rest, tuning, capo, frets);

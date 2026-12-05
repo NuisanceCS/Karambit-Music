@@ -15,8 +15,9 @@ A piano practice app for Windows and Mac (also runs in a browser). Open sheet mu
   - **Practice**: note reading (play the note shown, through the mic, a MIDI keyboard or the computer keys), ear training (intervals and chords), and a rhythm tap-along that scores your timing.
 - **Folders** in the library keep songs together (New folder, then a song's **Move** button, or drag songs onto a folder). Folders and the songs in them are always in A–Z order.
 - MIDI files have no score of their own, so Karambit writes one from the notes (rests, ties, triplets, key changes, rolled chords and tremolos). MIDI exported from notation software comes out cleanest.
-- The camera button exports the song as an MP4 video (720p to 4K, 24 to 60 fps) with a 2-second title intro, the sheet music, the falling notes and the lyrics. It's saved to your Downloads folder.
+- The camera button opens the video page: a live preview, looks and effects for the falling notes, and credits. It exports the song as an MP4 video (720p to 4K, 24 to 60 fps) with a 2-second title intro, the sheet music (or the tab, for guitar songs) at the size you choose, the falling notes and the lyrics. It's saved to your Downloads folder.
 - **Settings → Sound** picks the piano sound: a recorded grand piano (the default), a modelled piano, soft felt piano, electric piano, music box, organ, or the original simple sound.
+- Guitar songs have recorded steel-string, nylon-string and clean electric guitars, and a heavy distorted electric for metal.
 - Only have a PDF or photo of the music? Convert it to MusicXML with [Audiveris](https://github.com/Audiveris/audiveris/releases) (free), then open the `.mxl`.
 
 Shortcuts: Space plays or pauses, R restarts, the arrow keys jump back or forward. A W S E D F T G Y H U J K play notes from your computer keyboard, and Z / X change the octave.
@@ -54,4 +55,5 @@ The Mac app isn't signed with a paid Apple developer certificate, so the first t
 Karambit is released under the GNU GPL v3 (see `LICENSE`).
 
 - Recorded grand piano: [Salamander Grand Piano](https://tonejs.github.io/audio/salamander/) by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). If you use this sound in a video or recording, credit it as "Salamander Grand Piano by Alexander Holm (CC BY 3.0)".
+- Recorded guitars (`samples/guitar-*/`): from the [tonejs-instruments](https://github.com/nbrosowsky/tonejs-instruments) sample collection (CC BY 3.0). Steel-string: University of Iowa Electronic Music Studios. Nylon: "ClassicalGuitar-multisampled" by quartertone on Freesound (CC BY 4.0). Electric: Karoryfer Samples. See `samples/GUITAR-SOURCES.txt` for how to credit them in a video.
 - Sheet music display: OpenSheetMusicDisplay, BSD-3 (`lib/OSMD-LICENSE.txt`).

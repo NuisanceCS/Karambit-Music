@@ -49,13 +49,14 @@
     song.title = title || song.title || 'Untitled';
     const prevInst = S.instrument;
     if (instrument && instrument !== S.instrument) setInstrument(instrument, true);
-    const prev = [S.baseSong, S.songKey];
-    S.baseSong = song;
+    const prev = [S.baseSong, S.songKey, S.origSong];
     S.songKey = key || 'song:' + song.title + ':' + (song.notes.length || (song.chordList || []).length);
+    S.origSong = song;
+    S.baseSong = transposed(song); // (in the key chosen for it, if one was)
     try {
       setupSong(false);
     } catch (err) {
-      [S.baseSong, S.songKey] = prev;
+      [S.baseSong, S.songKey, S.origSong] = prev;
       if (S.instrument !== prevInst) setInstrument(prevInst, true);
       throw err;
     }
@@ -66,10 +67,95 @@
     $('songTitle').textContent = song.title;
     renderInfo();
     $('infoPanel').hidden = true;
+    renderKeyPanel();
     showLibrary(false);
     updateButtons();
     await loadSheet();
     P.ScorePage.songChanged();
+  }
+
+  // ------------------------------------------------------------ the key: a song moved up or down, or written with another key signature
+  // Saved per song ({ semis, fifths }: see transpose.js); every part of a Guitar Pro file moves together
+  const TRANSPOSE = 'keyfall.transpose';
+  const transposeSetting = () => readJSON(TRANSPOSE, {})[S.songKey] || null;
+  function transposed(song) {
+    try { return P.Transpose.apply(song, transposeSetting()); } catch (err) { console.error(err); return song; }
+  }
+  function setTranspose(setting) {
+    if (!S.origSong) return;
+    const all = readJSON(TRANSPOSE, {});
+    const semis = Math.max(-12, Math.min(12, (setting && setting.semis) || 0));
+    let fifths = setting && setting.fifths != null ? setting.fifths : null;
+    if (fifths != null && fifths === P.Transpose.defaultKey(P.Transpose.keyOf(S.origSong).fifths, semis)) fifths = null; // (the usual one)
+    if (semis || fifths != null) all[S.songKey] = { semis, fifths };
+    else delete all[S.songKey];
+    localStorage.setItem(TRANSPOSE, JSON.stringify(all));
+    const prev = S.baseSong, wasPlaying = S.playing;
+    S.baseSong = transposed(S.origSong);
+    try { setupSong(true); } catch (err) { S.baseSong = prev; setupSong(true); showToast(esc(err.message), 6000); }
+    S.playing = wasPlaying;
+    loadSheet();
+    renderInfo();
+    updateButtons();
+    P.ScorePage.songChanged();
+    renderKeyPanel();
+  }
+  const semisText = (n) => (n === 12 ? 'an octave' : n + (n === 1 ? ' semitone' : ' semitones'));
+  function renderKeyPanel() {
+    const btn = $('keyBtn'), box = $('keyPanel');
+    btn.hidden = !S.origSong;
+    if (!S.origSong) { box.hidden = true; return; }
+    const T = P.Transpose, set = transposeSetting() || { semis: 0, fifths: null };
+    const d = T.describe(S.origSong, set), moved = !!(set.semis || set.fifths != null);
+    $('keyLbl').textContent = 'Key: ' + d.name.replace(' major', '').replace(' minor', 'm');
+    btn.classList.toggle('on', moved);
+    btn.title = (moved ? `In ${d.name} (written in ${d.fromName})` : `In ${d.name}`) + '. Click to move the song to another key, or write it with another key signature';
+    if (box.hidden) return;
+    const minor = d.from.minor, f0 = d.from.fifths;
+    const moveOpts = [];
+    for (let s = 12; s >= -12; s--) {
+      const f = s === set.semis ? d.f1 : T.defaultKey(f0, s);
+      moveOpts.push(`<option value="${s}">${s === 0 ? 'Where it was written' : (s > 0 ? 'Up ' : 'Down ') + semisText(Math.abs(s))}: ${T.keyName(f, minor)}</option>`);
+    }
+    const fits = [], other = [];
+    for (let f = 7; f >= -7; f--) {
+      const o = `<option value="${f}">${T.keyName(f, minor)} (${T.sigText(f)})</option>`;
+      if ((((7 * (f - f0) - set.semis) % 12) + 12) % 12 === 0) fits.push(o); else other.push(o);
+    }
+    const gtr = S.instrument === 'guitar';
+    box.innerHTML = `<div class="kp-head"><h3>Key</h3><button id="kpClose">Done</button></div>
+      <p class="hint">Written in <b>${d.fromName}</b>${moved ? `, now in <b>${d.name}</b>` : ''}.</p>
+      <div class="kp-label">Move the music</div>
+      <div class="kp-row"><button id="kpDown" title="Down a semitone" ${set.semis <= -12 ? 'disabled' : ''}>−</button>
+        <select id="kpMove" class="part-sel" aria-label="Move the music">${moveOpts.join('')}</select>
+        <button id="kpUp" title="Up a semitone" ${set.semis >= 12 ? 'disabled' : ''}>+</button></div>
+      <div class="kp-label">Key signature</div>
+      <div class="kp-row"><select id="kpSig" class="part-sel" aria-label="Key signature">
+        <optgroup label="Fits the notes">${fits.join('')}</optgroup>
+        <optgroup label="The same notes, written in another key">${other.join('')}</optgroup></select></div>
+      <p class="hint">${!d.shift
+        ? `The notes stay as they sound, written with ${T.keyName(d.f1, minor)}'s key signature: notes outside it get sharps, flats or naturals.`
+        : set.semis ? `Every note moves ${set.semis > 0 ? 'up' : 'down'} ${semisText(Math.abs(set.semis))}: the falling notes, the sheet music and the sound${gtr ? ', with the notes found new frets on the neck' : ''}.`
+        : 'Pick a key to move the song into, or another key signature to write the same notes with.'}</p>
+      <button id="kpReset" ${moved ? '' : 'disabled'}>Back to the original key</button>`;
+    $('kpMove').value = String(set.semis);
+    $('kpSig').value = String(d.f1);
+    $('kpMove').onchange = () => setTranspose({ semis: +$('kpMove').value, fifths: null });
+    $('kpDown').onclick = () => setTranspose({ semis: set.semis - 1, fifths: null });
+    $('kpUp').onclick = () => setTranspose({ semis: set.semis + 1, fifths: null });
+    $('kpSig').onchange = () => setTranspose({ semis: set.semis, fifths: +$('kpSig').value });
+    $('kpReset').onclick = () => setTranspose(null);
+    $('kpClose').onclick = () => { box.hidden = true; };
+  }
+  function toggleKeyPanel() {
+    const box = $('keyPanel');
+    if (!S.origSong) return;
+    box.hidden = !box.hidden;
+    if (box.hidden) return;
+    const r = $('keyBtn').getBoundingClientRect();
+    box.style.top = Math.round(r.bottom + 8) + 'px';
+    box.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - 348, r.left))) + 'px';
+    renderKeyPanel();
   }
 
   // The same note twice at the same moment (a guitar score's notation staff and tab staff, two parts in
@@ -128,6 +214,13 @@
     if (ch.view === 'chords' && S.gtr.view !== 'chords') showToast('This song is a single melody with no chords to strum, so it stays in the Notes view.', 4500);
   }
 
+  // A guitar part played on the piano: the notes from middle C up are the right hand's (treble staff), the
+  // ones below it the left hand's (bass staff), as the sheet music written from a guitar part splits them.
+  // (Guitar mode gives every note back to the one guitar.)
+  function splitGuitarHands(notes) {
+    if (!notes.length || !notes.every((n) => n.str) || notes.some((n) => n.hand === 'L')) return;
+    for (const n of notes) n.hand = n.midi < 60 ? 'L' : 'R';
+  }
   // A piano piece (its notes in both hands, and no guitar frets of its own)
   function pianoHands(base) {
     if (!base || base.chordOnly || !base.notes) return false;
@@ -173,6 +266,7 @@
     } else {
       S.gtr = null;
       song = base.chordOnly ? P.Guitar.prepare(base, { tuning: P.Guitar.TUNINGS[0].notes, capo: 0, frets: 22 }, 'notes') : base;
+      splitGuitarHands(song.notes);
     }
     finishSong(song, base);
     S.song = song;
@@ -587,7 +681,7 @@
       if (!$('atStrip').hidden && P.AtStrip.ready) { const x = P.AtStrip.scrollAt(S, t); return x == null ? null : x * sheetScaleNow(); }
       return $('tabStrip').hidden ? null : t * 150 * sheetScaleNow();
     }
-    const x = P.Sheet.ready ? P.Sheet.scrollAt(Math.max(t, firstNoteTime())) : null;
+    const x = P.Sheet.ready ? P.Sheet.scrollAt(t) : null;
     return x == null ? null : x * P.Sheet.scale;
   }
   function wireStripDrag() {
@@ -595,9 +689,10 @@
     let drag = null;
     wrap.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || !S.song || (P.LyricsEditor && P.LyricsEditor.open)) return;
-      const x = stripX(S.time);
+      const t0 = Math.min(S.time, S.song.duration); // after the end the clock runs on a little: start from the last note
+      const x = stripX(t0);
       if (x == null) return;
-      drag = { id: e.pointerId, x: e.clientX, X: x, t: S.time, moved: false, wasPlaying: S.playing };
+      drag = { id: e.pointerId, x: e.clientX, X: x, t: t0, moved: false, wasPlaying: S.playing };
     });
     wrap.addEventListener('pointermove', (e) => {
       if (!drag || e.pointerId !== drag.id) return;
@@ -614,9 +709,10 @@
       const target = drag.X - dx;
       let t = drag.t;
       const dir = target > stripX(t) ? 1 : -1;
+      const first = Math.min(0, firstNoteTime() - LEAD_IN * S.tempo); // back as far as Restart goes (the count-in before the first note)
       for (let k = 0; k < 6000; k++) {
         const nt = t + 0.02 * dir;
-        if (nt < 0 || nt > S.song.duration) break;
+        if (nt < first || nt > S.song.duration) break;
         const nx = stripX(nt);
         if (nx == null || (nx - target) * dir > 0) break;
         t = nt;
@@ -818,7 +914,7 @@
           if (sheetLine.style.transform) sheetLine.style.transform = '';
         }
       }
-      else P.Sheet.update(Math.max(S.time, firstNoteTime()), wrap.clientWidth * 0.3, sheetLine);
+      else P.Sheet.update(S.time, wrap.clientWidth * 0.3, sheetLine);
     }
     if (P.ScorePage.open) P.ScorePage.frame(false);
     updateHud();
@@ -1023,6 +1119,7 @@
   function showLibrary(show) {
     $('library').classList.toggle('hidden', !show);
     document.body.classList.toggle('home', !!show); // the toolbar shows only what the home screen needs
+    $('libraryBtn').classList.toggle('on', !!show); // (shown selected: pressing it again goes back to the song)
     $('libClose').hidden = !S.song;
     if (show) {
       if (S.playing) togglePlay();
@@ -1687,7 +1784,7 @@
   }
 
   function wire() {
-    $('libraryBtn').onclick = () => showLibrary($('library').classList.contains('hidden'));
+    $('libraryBtn').onclick = () => { $('libraryBtn').blur(); const open = !$('library').classList.contains('hidden'); if (open && !S.song) return; showLibrary(!open); };
     $('libClose').onclick = () => showLibrary(false);
     wireFolders();
     $('libSort').onclick = (e) => {
@@ -1884,6 +1981,7 @@
     bind('optGlow', 'glow');
     bind('optLyrics', 'lyrics');
     $('fitBtn').onclick = () => { S.opts.fit = !S.opts.fit; saveOpts(); computeRange(); $('fitBtn').blur(); };
+    $('keyBtn').onclick = () => { toggleKeyPanel(); $('keyBtn').blur(); };
     bind('optSheet', 'sheet', loadSheet);
     bind('optSens', 'sens');
     bind('optLeeway', 'leeway');
@@ -1893,21 +1991,27 @@
     $('midiBtn').onclick = () => P.Input.enableMidi();
     $('settingsBtn').onclick =() => ($('settings').hidden = !$('settings').hidden);
     $('settingsClose').onclick = () => ($('settings').hidden = true);
+    // Clicking anywhere outside Settings (or the song info box) closes it. Boxes that pop up over
+    // everything (the library, confirmations, the toasts) don't count.
+    document.addEventListener('pointerdown', (e) => {
+      const t = e.target;
+      if (!(t instanceof Element) || t.closest('.modal, .modal-box, .toast, #toast')) return;
+      if (!$('settings').hidden && !t.closest('#settings, #settingsBtn')) $('settings').hidden = true;
+      if (!$('infoPanel').hidden && !t.closest('#infoPanel, #songInfo')) $('infoPanel').hidden = true;
+      if (!$('keyPanel').hidden && !t.closest('#keyPanel, #keyBtn')) $('keyPanel').hidden = true;
+    }, true);
 
     // Keyboard shortcuts (letters are taken by the computer-key piano)
     window.addEventListener('keydown', (e) => {
       if ((e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') || e.target.tagName === 'SELECT') return;
-      if (!$('videoDlg').hidden) { // the export dialog is open: no shortcuts, Esc closes it (unless it's working)
-        if (e.code === 'Escape' && $('vxWork').hidden) $('videoDlg').hidden = true;
-        return;
-      }
+      if (!$('videoStudio').hidden) return; // the video page has its own keys (video-studio.js)
       if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
       else if (e.code === 'KeyR' || e.code === 'Home') { e.preventDefault(); restart(); updateButtons(); }
       else if (e.code === 'ArrowLeft' && S.song) { e.preventDefault(); seekTo(S.time - 2 * S.tempo); }
       else if (e.code === 'ArrowRight' && S.song) { e.preventDefault(); seekTo(S.time + 2 * S.tempo); }
       else if (e.code === 'KeyM') { e.preventDefault(); addMarker(); }
       else if (e.code === 'KeyB') { e.preventDefault(); backToMarker(); }
-      else if (e.code === 'Escape') { $('settings').hidden = true; $('infoPanel').hidden = true; }
+      else if (e.code === 'Escape') { $('settings').hidden = true; $('infoPanel').hidden = true; $('keyPanel').hidden = true; }
     });
 
     // Drag and drop
@@ -2019,7 +2123,7 @@
   }, 25);
   showLibrary(true);
   P.app = { loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, setSheetMin, sizeSheet, state: S, saveOpts,
-    chordNeed, setGuitar, setInstrument, partList, startMic, stopMic, applyMonitor, esc, setPart, startCalibration, pedalDur };
+    chordNeed, setGuitar, setInstrument, partList, startMic, stopMic, applyMonitor, esc, setPart, startCalibration, pedalDur, setTranspose };
   if (P.LyricsEditor) P.LyricsEditor.wire();
   else window.addEventListener('DOMContentLoaded', () => P.LyricsEditor && P.LyricsEditor.wire());
   window.addEventListener('DOMContentLoaded', () => P.Theory && P.Theory.wire());

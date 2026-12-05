@@ -5,18 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Karambit · piano practice</title>
 <link rel="stylesheet" href="css/style.css">
+<link rel="icon" href="img/logo.png">
 </head>
 <body>
 <header class="toolbar">
   <div class="tb-row tb-top">
     <div class="tb-group tb-home">
     <div class="brand">
-      <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="2" y="2" width="20" height="20" rx="5" fill="#1d2a40"/>
-        <rect x="10" y="4" width="4" height="7" rx="1.5" fill="#4f9dff"/>
-        <path d="M4.5 13.5h15v3.5a3 3 0 0 1-3 3h-9a3 3 0 0 1-3-3z" fill="#f4f4f1"/>
-        <path d="M9.5 13.5v6.5M14.5 13.5v6.5" stroke="#1d2a40" stroke-width="1.2"/>
-      </svg>
+      <img class="logo" src="img/logo.png" alt="">
       <span>Karambit</span>
     </div>
     <button id="libraryBtn" class="tb-btn" title="Your songs">
@@ -103,7 +99,7 @@
     </div>
     <span class="tb-sep"></span>
     <div class="tb-group tb-out">
-    <button id="videoBtn" class="tb-btn" title="Export this song as a video">
+    <button id="videoBtn" class="tb-btn" title="Make a video of this song">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>
       <span class="lbl">Video</span>
     </button>
@@ -153,7 +149,12 @@
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
       <span class="lbl">Hear both</span>
     </button>
+    <label for="partSel" class="part-tag">Track:</label>
     <select id="partSel" class="part-sel" hidden title="Which part of the song to play: the file has several (lead, rhythm, bass...)" aria-label="Part"></select>
+    <button id="keyBtn" class="tb-btn tool" hidden title="Move the song to another key, or write it with another key signature">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v18M15 3v18M5 10l14-3M5 17l14-3"/></svg>
+      <span class="lbl" id="keyLbl">Key</span>
+    </button>
     <button id="fitBtn" class="tb-btn tool" title="Fit the keyboard to this song (its lowest to highest note, plus 3 keys either side). Click again for all 88 keys">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h5M5.5 9.5 8 12l-2.5 2.5M21 12h-5M18.5 9.5 16 12l2.5 2.5"/><path d="M12 5v14"/></svg>
       <span class="lbl" id="fitLbl">Fit keys</span>
@@ -220,7 +221,7 @@
   <button id="lyrEditBtn" class="lyr-edit-btn" hidden title="Add, change or colour the words of this song">✎ Edit lyrics</button>
   <div id="lyrDock" class="lyr-dock" hidden>
     <span class="lyr-dock-title">✎ Lyrics editor</span>
-    <span class="lyr-dock-hint">Click any note in the sheet music to give it a word, or a rest for a word sung over silence. Scroll the sheet with the mouse wheel or by dragging.</span>
+    <span class="lyr-dock-hint" data-strip="Click any note in the sheet music to give it a word, or a rest for a word sung over silence. Scroll the sheet with the mouse wheel or by dragging." data-page="Click any note in the music to give it a word, or a rest for a word sung over silence.">Click any note in the sheet music to give it a word, or a rest for a word sung over silence. Scroll the sheet with the mouse wheel or by dragging.</span>
     <button id="lyrUndo" title="Undo (Ctrl+Z)">↶ Undo</button>
     <button id="lyrReset" title="Put back the lyrics from the song's file">Reset</button>
     <button id="lyrDone" class="primary">Done</button>
@@ -267,6 +268,7 @@
   <div class="sp-head">
     <span class="sp-hint">Click anywhere in the music to play from there</span>
     <span class="spacer"></span>
+    <label for="spPart" class="part-tag">Track:</label>
     <select id="spPart" class="part-sel" hidden aria-label="Part" title="Which part of the song to show and play"></select>
     <div id="spTabMode" class="seg" hidden role="radiogroup" aria-label="Show">
       <button data-v="tab" role="radio" title="Tab only, with the rhythm under it">Tab</button>
@@ -275,6 +277,7 @@
     <div class="seg sp-zoom" aria-label="Size">
       <button id="spZoomDown" title="Smaller" aria-label="Smaller">−</button><button id="spZoomOut" title="Back to normal size">100%</button><button id="spZoomIn" title="Bigger" aria-label="Bigger">+</button>
     </div>
+    <button id="spLyrics" class="sp-lyrics" hidden title="Add, change or colour the words: click a note in the music">✎ Edit lyrics</button>
     <button id="spDark" title="Dark page (white text on dark), or black on white like printed music">Dark</button>
     <button id="spPdf" title="Save what's shown here as a PDF, ready to print. It goes to your Downloads folder">Save PDF</button>
     <button id="spClose">Close</button>
@@ -310,8 +313,8 @@
         <div class="lib-title-row">
           <h2 id="libHeading">Your songs</h2>
           <div id="libInst" class="seg lib-inst" role="radiogroup" aria-label="Piano or guitar songs">
-            <button data-v="piano" role="radio">Piano songs</button>
-            <button data-v="guitar" role="radio">Guitar songs</button>
+            <button data-v="piano" role="radio"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v8M12 5v8M16 5v8M8 13v6M12 13v6M16 13v6"/></svg>Piano songs</button>
+            <button data-v="guitar" role="radio"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 10l6-6M18 2l4 4"/><path d="M14.5 9.5a4 4 0 0 0-5.2-.3L8 10.3a3.2 3.2 0 0 0-3.9 1.1 3.5 3.5 0 0 0 .6 4.6l3.3 3.3a3.5 3.5 0 0 0 4.6.6 3.2 3.2 0 0 0 1.1-3.9l1.1-1.3a4 4 0 0 0-.3-5.2z"/><circle cx="10" cy="14" r="1.2"/></svg>Guitar songs</button>
           </div>
         </div>
         <p id="libHint" class="hint">Import MusicXML (.mxl, .musicxml) or MIDI (.mid) once and it stays here: Karambit keeps its own copy, so you can delete the downloaded file afterwards. You can also drag files onto this window.</p>
@@ -363,6 +366,7 @@
 </div>
 
 <div id="infoPanel" class="panel info-panel" hidden></div>
+<div id="keyPanel" class="panel key-panel" hidden></div>
 <div id="gtrPanel" class="panel gtr-panel" hidden>
   <div class="gp-head"><h3>Guitar</h3><button id="gpClose">Done</button></div>
 
@@ -442,45 +446,148 @@
   </div>
 </div>
 
-<div id="videoDlg" class="modal" hidden>
-  <div class="modal-box video-box">
-    <h3>Export video</h3>
-    <div id="vxForm">
-      <div class="vx-grid">
-        <div id="vxTitleRows" class="vx-rows">
-          <span>Intro title</span><input id="vxTitle" type="text" maxlength="80">
-          <span>Intro subtitle</span><input id="vxSubtitle" type="text" maxlength="80" placeholder="Composer, artist…">
-        </div>
-        <span>Resolution</span>
-        <div id="vxRes" class="seg"><button data-v="720">720p</button><button data-v="1080">1080p</button><button data-v="1440">1440p</button><button data-v="2160">4K</button></div>
-        <span>Frame rate</span>
-        <div id="vxFps" class="seg"><button data-v="24">24 fps</button><button data-v="30">30 fps</button><button data-v="60">60 fps</button></div>
-        <span>Sound</span><select id="vxSound"></select>
-        <div id="vxSheetSizeRow" class="vx-rows">
-          <span>Sheet music size</span>
-          <div id="vxSheetSize" class="seg"><button data-v="small">Small</button><button data-v="medium">Medium</button><button data-v="large">Large</button></div>
-        </div>
+<div id="videoStudio" class="vstudio" hidden>
+  <div class="vs-head">
+    <button id="vsBack" class="vs-back" title="Back to the app (Esc)">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg> Back
+    </button>
+    <div class="vs-title"><h2>Make a video</h2><span id="vsSong"></span></div>
+    <div class="vs-est"><small>Estimated file size</small><b id="vxSize"></b><small id="vxLen"></small></div>
+    <button id="vxGo" class="primary vs-go">Export video</button>
+  </div>
+  <div class="vs-body">
+    <div class="vs-stage">
+      <div id="vsFrame" class="vs-frame">
+        <canvas id="vsCanvas"></canvas>
+        <div id="vsLoading" class="vs-loading" hidden>Getting the preview ready…</div>
       </div>
-      <div class="vx-checks">
-        <label><input type="checkbox" id="vxIntro"> 2-second title intro</label>
-        <label><input type="checkbox" id="vxSheet"> Sheet music</label>
-        <label><input type="checkbox" id="vxNames"> Note names</label>
-        <label><input type="checkbox" id="vxChords"> Chord names</label>
-        <label><input type="checkbox" id="vxLyrics"> Lyrics</label>
-        <label><input type="checkbox" id="vxLogo"> Karambit logo on the intro</label>
-        <label><input type="checkbox" id="vxInfo"> Song title and info in the corner</label>
+      <div class="vs-transport">
+        <button id="vsPlay" class="vs-play" title="Play the preview (Space)"></button>
+        <input id="vsSeek" type="range" min="0" max="1000" step="1" value="0" aria-label="Position in the video">
+        <span id="vsTime" class="vs-time">0:00 / 0:00</span>
+        <button id="vsMute" class="vs-mute" title="Sound in the preview"></button>
       </div>
-      <p id="vxSheetNote" class="hint" hidden>This song has no sheet music (MIDI files don't include a score), so the video shows the falling notes only.</p>
-      <div class="vx-est">
-        <div><small>Estimated file size</small><b id="vxSize"></b></div>
-        <small id="vxLen"></small>
-      </div>
-      <div class="row"><button id="vxCancel">Cancel</button><button id="vxGo" class="primary">Export video</button></div>
+      <p class="hint vs-note">This is the video itself, drawn smaller. Everything you change shows here straight away.</p>
     </div>
-    <div id="vxWork" hidden>
+    <aside class="vs-side">
+      <section id="vsLookSec">
+        <h4>Look <span id="vsLookName" class="vs-look-name"></span></h4>
+        <div id="vsPresets" class="vs-presets"></div>
+        <p id="vsGtrNote" class="hint" hidden>Guitar videos are filmed on the fretboard, the way it looks in the app. The looks and colours here are for piano videos.</p>
+      </section>
+      <section id="vsColorSec" class="vs-sec">
+        <h4>Colours</h4>
+        <div class="vs-grid">
+          <span>Notes</span>
+          <div id="vsColorMode" class="seg"><button data-v="hand">By hand</button><button data-v="rainbow">Rainbow</button><button data-v="single">One colour</button></div>
+          <span class="vs-if-hand">Right hand</span><input class="vs-if-hand" type="color" id="vsRight">
+          <span class="vs-if-hand">Left hand</span><input class="vs-if-hand" type="color" id="vsLeft">
+          <span class="vs-if-single">Colour</span><input class="vs-if-single" type="color" id="vsSingle">
+          <span>Background</span>
+          <div id="vsBg" class="seg"><button data-v="solid">Colour</button><button data-v="gradient">Gradient</button><button data-v="picture">Picture</button></div>
+          <span class="vs-if-solid vs-if-gradient" id="vsBg1Lbl">Colour</span><input class="vs-if-solid vs-if-gradient" type="color" id="vsBg1">
+          <span class="vs-if-gradient">Bottom</span><input class="vs-if-gradient" type="color" id="vsBg2">
+          <span class="vs-if-picture">Picture</span>
+          <div class="vs-if-picture vs-pic"><button id="vsPicBtn">Choose a picture…</button><span id="vsPicName" class="hint"></span><input id="vsPicFile" type="file" accept="image/*" hidden></div>
+          <span class="vs-if-picture">Darken</span><div class="vs-if-picture vs-slider"><input type="range" id="vsDim" min="0" max="90" step="1"><output></output></div>
+        </div>
+      </section>
+      <section id="vsNoteSec" class="vs-sec">
+        <h4>Notes</h4>
+        <div class="vs-grid">
+          <span>Shape</span>
+          <div id="vsShape" class="seg"><button data-v="rounded">Rounded</button><button data-v="square">Square</button><button data-v="pill">Pill</button></div>
+          <span>Glow</span><div class="vs-slider"><input type="range" id="vsNoteGlow" min="0" max="100" step="1"><output></output></div>
+        </div>
+        <div class="vs-checks">
+          <label><input type="checkbox" id="vsShaded"> Shaded</label>
+          <label><input type="checkbox" id="vsOutline"> Outline</label>
+        </div>
+      </section>
+      <section id="vsFxSec" class="vs-sec">
+        <h4>Effects</h4>
+        <div class="vs-grid">
+          <span>Key light</span><div class="vs-slider"><input type="range" id="vsKeyGlow" min="0" max="200" step="1"><output></output></div>
+          <span>Sparks</span><div class="vs-slider"><input type="range" id="vsSparks" min="0" max="100" step="1"><output></output></div>
+          <span>Key darkness</span><div class="vs-slider"><input type="range" id="vsKeyShade" min="0" max="100" step="1"><output></output></div>
+        </div>
+        <div class="vs-checks">
+          <label><input type="checkbox" id="vsLanes"> Lane lines</label>
+          <label><input type="checkbox" id="vsBars"> Bar lines</label>
+          <label><input type="checkbox" id="vsVignette"> Vignette</label>
+        </div>
+      </section>
+      <section class="vs-sec">
+        <h4>On screen</h4>
+        <div class="vs-checks">
+          <label><input type="checkbox" id="vxIntro"> 2-second title intro</label>
+          <label><input type="checkbox" id="vxLogo"> Karambit logo on the intro</label>
+          <label><input type="checkbox" id="vxSheet"> <span id="vxSheetLbl">Sheet music</span></label>
+          <label><input type="checkbox" id="vxNames"> Note names</label>
+          <label><input type="checkbox" id="vxChords"> Chord names</label>
+          <label><input type="checkbox" id="vxLyrics"> Lyrics</label>
+          <label class="vs-wide"><input type="checkbox" id="vxInfo"> Song title and info in the corner</label>
+        </div>
+        <div class="vs-grid">
+          <div id="vxTitleRows" class="vs-rows">
+            <span>Intro title</span><input id="vxTitle" type="text" maxlength="80">
+            <span>Intro subtitle</span><input id="vxSubtitle" type="text" maxlength="80" placeholder="Composer, artist…">
+          </div>
+          <div id="vxSheetSizeRow" class="vs-rows">
+            <span id="vxSheetPctLbl">Sheet size</span><div class="vs-slider"><input type="range" id="vxSheetPct" min="10" max="40" step="1"><output></output></div>
+          </div>
+        </div>
+        <p id="vxSheetNote" class="hint" hidden>This song has no sheet music (MIDI files don't include a score), so the video shows the falling notes only.</p>
+      </section>
+      <section class="vs-sec">
+        <h4>Video</h4>
+        <div class="vs-grid">
+          <span>Shape</span>
+          <div id="vxFormat" class="seg"><button data-v="wide" title="16:9, for YouTube and screens">Wide</button><button data-v="square" title="1:1">Square</button><button data-v="tall" title="9:16, for phones: Shorts, Reels, TikTok">Tall</button></div>
+          <span id="vxFitLbl">Keys</span>
+          <div id="vxFit" class="seg"><button data-v="all">All 88</button><button data-v="song">Just the song's</button></div>
+          <span>Resolution</span>
+          <div id="vxRes" class="seg"><button data-v="720">720p</button><button data-v="1080">1080p</button><button data-v="1440">1440p</button><button data-v="2160">4K</button></div>
+          <span>Frame rate</span>
+          <div id="vxFps" class="seg"><button data-v="24">24</button><button data-v="30">30</button><button data-v="60">60 fps</button></div>
+          <span>Sound</span><select id="vxSound"></select>
+        </div>
+      </section>
+      <section class="vs-sec" id="vsCreditSec">
+        <h4>Credits &amp; description</h4>
+        <p class="hint vs-credit-intro">Credit the person who made the sheet music. Karambit remembers it for this song and writes a description you can paste under your video.</p>
+        <div class="vs-grid">
+          <span id="vsByLbl">Sheet music by</span><input id="vsBy" type="text" maxlength="80" placeholder="Their name or username">
+          <span>Link</span><input id="vsLink" type="url" maxlength="300" placeholder="Where you got it, e.g. MuseScore">
+          <span>Licence</span>
+          <select id="vsLicense">
+            <option value="">Not stated</option>
+            <option value="All rights reserved">All rights reserved</option>
+            <option value="CC BY">Creative Commons BY</option>
+            <option value="CC BY-SA">Creative Commons BY-SA</option>
+            <option value="CC BY-NC">Creative Commons BY-NC</option>
+            <option value="CC BY-NC-SA">Creative Commons BY-NC-SA</option>
+            <option value="CC BY-ND">Creative Commons BY-ND</option>
+            <option value="CC BY-NC-ND">Creative Commons BY-NC-ND</option>
+            <option value="CC0">CC0 (no rights kept)</option>
+            <option value="Public domain">Public domain</option>
+          </select>
+          <span>Composer</span><input id="vsComposer" type="text" maxlength="80" placeholder="Who wrote the music">
+        </div>
+        <p id="vsLicenseNote" class="hint" hidden></p>
+        <p id="vsFileSays" class="hint" hidden></p>
+        <div class="vs-checks"><label class="vs-wide"><input type="checkbox" id="vsCreditShow"> Show “Sheet music by …” in the video</label></div>
+        <textarea id="vsDesc" class="vs-desc" rows="10" readonly aria-label="Video description"></textarea>
+        <div class="vs-desc-row"><span class="hint">Paste it under your video (YouTube, TikTok…)</span><button id="vsCopy">Copy</button></div>
+      </section>
+    </aside>
+  </div>
+  <div id="vxWork" class="vs-work" hidden>
+    <div class="modal-box">
+      <h3>Making your video</h3>
       <p id="vxMsg" class="hint">Getting ready…</p>
       <div class="vx-progress"><span id="vxBar"></span></div>
-      <p class="hint">You can keep this window open while it works. The video is saved to your Downloads folder.</p>
+      <p class="hint">You can leave this running. The video is saved to your Downloads folder.</p>
       <div class="row"><button id="vxStop">Stop</button></div>
     </div>
   </div>
@@ -494,6 +601,7 @@
 <script src="js/midi2xml.js"></script>
 <script src="js/chords.js"></script>
 <script src="js/guitar.js"></script>
+<script src="js/transpose.js"></script>
 <!-- A print-ready copy of the Score page (black on white), drawn only while a PDF is made -->
 <div id="pdfHost" class="pdf-host" aria-hidden="true" hidden>
   <header class="pdf-head"><h1 id="pdfTitle"></h1><p id="pdfSub"></p></header>
@@ -519,7 +627,9 @@
 <script src="js/theory-learn.js"></script>
 <script src="js/theory-practice.js"></script>
 <script src="js/theory-rhythm.js"></script>
+<script src="js/theory-guitar.js"></script>
 <script src="js/mp4.js"></script>
 <script src="js/video.js"></script>
+<script src="js/video-studio.js"></script>
 </body>
 </html>

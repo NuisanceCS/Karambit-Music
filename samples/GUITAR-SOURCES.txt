@@ -1,0 +1,16 @@
+Recorded guitars (samples/guitar-acoustic, samples/guitar-nylon, samples/guitar-electric)
+
+These MP3 files come from the tonejs-instruments sample collection by Nicholaus P. Brosowsky
+(https://github.com/nbrosowsky/tonejs-instruments), which lists its samples as CC BY 3.0.
+The collection edited them from these original recordings:
+
+- guitar-acoustic (steel-string): University of Iowa Electronic Music Studios, Musical Instrument
+  Samples (https://theremin.music.uiowa.edu/MIS.html). Free to download and use without restrictions.
+- guitar-nylon (classical): "ClassicalGuitar-multisampled" by quartertone on Freesound
+  (https://freesound.org/people/quartertone/packs/11573/), Creative Commons Attribution 4.0.
+- guitar-electric (clean): Karoryfer Samples (https://www.karoryfer.com/karoryfer-samples), free.
+
+Credit to use in a video or recording made with one of these sounds:
+  Steel-string guitar: University of Iowa Electronic Music Studios, via tonejs-instruments (CC BY 3.0)
+  Nylon guitar: "ClassicalGuitar-multisampled" by quartertone (CC BY 4.0), via tonejs-instruments
+  Electric guitar: Karoryfer Samples, via tonejs-instruments (CC BY 3.0)

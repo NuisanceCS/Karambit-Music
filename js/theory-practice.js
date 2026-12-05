@@ -79,7 +79,9 @@
     const mic = P.Input.mic.on;
     const avg = stats.times.length ? (stats.times.reduce((a, b) => a + b, 0) / stats.times.length / 1000).toFixed(1) + ' s' : '–';
     return `<div class="th-explain th-narrow"><h3>Note reading</h3>
-        <p>A note appears on the staff: play it. Use your piano with the microphone on, a MIDI keyboard, the computer keys (A is C, W is C♯, S is D…), or click the keys below.</p></div>
+        <p>${P.TheoryGuitar && P.TheoryGuitar.on()
+          ? 'A note appears on the staff: play it on your guitar with the microphone on, or click the keys below. (Guitar music is written an octave higher than it sounds, so any octave counts unless you tick "Right octave too".) To learn where the notes are on the neck, try <a href="#" data-go="gfind">Find the note</a>.'
+          : 'A note appears on the staff: play it. Use your piano with the microphone on, a MIDI keyboard, the computer keys (A is C, W is C♯, S is D…), or click the keys below.'}</p></div>
       <div class="th-bar"><span class="th-dim th-lbl">Clef</span><div class="th-seg">${chip('nrclef', 'treble', NR.clef, 'Treble 𝄞')}${chip('nrclef', 'bass', NR.clef, 'Bass 𝄢')}${chip('nrclef', 'both', NR.clef, 'Both')}</div>
         <span class="th-dim th-lbl">Notes</span><div class="th-seg">${chip('nrrange', 'staff', NR.range, 'On the staff')}${chip('nrrange', 'ledger', NR.range, 'Add ledger lines', 'The notes above and below the staff, on their own little lines')}</div>
         <label class="th-check"><input type="checkbox" data-nropt="acc" ${NR.acc ? 'checked' : ''}> Sharps &amp; flats</label>

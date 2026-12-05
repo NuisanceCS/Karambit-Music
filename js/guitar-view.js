@@ -398,6 +398,50 @@
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
       }
+      // Muted notes (an "x" in the tab): a short block with an ×, striped in the colours of the strings damped
+      // (strings struck together at one fret share a block, as notes do). Not judged (there's no pitch to hear),
+      // just shown so the rhythm is there to follow
+      const muted = S.song.muted;
+      if (muted && muted.length && S.opts.gMuted !== false) {
+        let m0 = 0, m1 = muted.length;
+        while (m0 < m1) { const mid = (m0 + m1) >> 1; if (muted[mid].start < tMin) m0 = mid + 1; else m1 = mid; }
+        const mg = new Map();
+        for (let i = m0; i < muted.length && muted[i].start <= tMax; i++) {
+          const n = muted[i], key = Math.round(n.start * 40) + ':' + n.fret;
+          if (!mg.has(key)) mg.set(key, []);
+          mg.get(key).push(n);
+        }
+        ctx.lineCap = 'round';
+        for (const grp of mg.values()) {
+          const n = grp[0], yb = yOf(n.start);
+          if (yb < 0) continue;
+          const c = cellOf(geo, n.fret), w = Math.max(14 * ui, c.w * 0.62), x = c.x + (c.w - w) / 2;
+          const h = Math.max(14 * ui, Math.min(22 * ui, yb - yOf(n.start + n.dur) - 2 * ui));
+          const past = n.start < t - 0.02;
+          ctx.save();
+          roundRect(x, yb - h, w, h, Math.min(5 * ui, w / 3));
+          ctx.clip();
+          grp.forEach((m, k) => {
+            ctx.globalAlpha = past ? 0.12 : 0.3;
+            ctx.fillStyle = strColor(m.str);
+            ctx.fillRect(x + (k * w) / grp.length, yb - h, w / grp.length + 0.5, h);
+          });
+          ctx.restore();
+          roundRect(x, yb - h, w, h, Math.min(5 * ui, w / 3));
+          ctx.globalAlpha = past ? 0.3 : 0.8;
+          ctx.strokeStyle = grp.length === 1 ? strColor(n.str) : '#aeb4c2';
+          ctx.lineWidth = 1.5 * ui;
+          ctx.stroke();
+          const r = Math.min(w, h) * 0.26, cx = x + w / 2, cy = yb - h / 2;
+          ctx.strokeStyle = '#e8eaf0';
+          ctx.lineWidth = 2.2 * ui;
+          ctx.beginPath();
+          ctx.moveTo(cx - r, cy - r); ctx.lineTo(cx + r, cy + r);
+          ctx.moveTo(cx + r, cy - r); ctx.lineTo(cx - r, cy + r);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
       const tagList = []; // playing marks, drawn over all the notes
       // Slides first, under the notes: a band from the sliding note into the note it slides to (or, for a slide
       // in or out of nowhere, a short slanted tail), so the two read as one movement along the string
@@ -547,8 +591,14 @@
           if (!ns.length) continue;
           const x0 = Math.min(...ns.map((n) => cellOf(geo, n.fret).x));
           const y = yOf(ch.time);
-          const label = ch.chord.symbol + (S.opts.numerals && ch.numeral ? '  ' + ch.numeral : '');
-          const tw = ctx.measureText(label).width;
+          // the name, then its number in the key in its own colour and type (as on the piano)
+          const num = S.opts.numerals && ch.numeral ? ch.numeral : '';
+          const sw = ctx.measureText(ch.chord.symbol).width;
+          const numFont = `600 ${10.5 * ui * txt}px Georgia, "Times New Roman", serif`;
+          ctx.font = numFont;
+          const nw = num ? ctx.measureText(num).width + 6 * ui : 0;
+          ctx.font = `600 ${12 * ui * txt}px ${FONT}`;
+          const tw = sw + nw;
           const left = x0 - tw - 12 * ui > 2;
           const tx = left ? x0 - tw - 8 * ui : Math.max(...ns.map((n) => { const c = cellOf(geo, n.fret); return c.x + c.w; })) + 8 * ui;
           ctx.fillStyle = 'rgba(18,20,27,0.8)';
@@ -556,7 +606,13 @@
           ctx.fillStyle = '#e8eaf0';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'bottom';
-          ctx.fillText(label, tx, y - 3 * ui);
+          ctx.fillText(ch.chord.symbol, tx, y - 3 * ui);
+          if (num) {
+            ctx.font = numFont;
+            ctx.fillStyle = '#ffc08f';
+            ctx.fillText(num, tx + sw + 6 * ui, y - 3.5 * ui);
+            ctx.font = `600 ${12 * ui * txt}px ${FONT}`;
+          }
         }
       }
       drawFin(S, yOf, top);
@@ -602,6 +658,26 @@
         for (const n of S.song.ghosts) {
           if (n.start > t) break;
           if (t < n.start + n.dur && n.str && n.fret != null) marker(geo, n.str, n.fret, { dash: true, color: '#aeb4c2' });
+        }
+        ctx.restore();
+      }
+      // muted notes as they're struck: a × on the string, at its fret
+      if (S.song.muted && S.opts.gMuted !== false) {
+        let m0 = 0, m1 = S.song.muted.length;
+        while (m0 < m1) { const mid = (m0 + m1) >> 1; if (S.song.muted[mid].start < t - 0.3) m0 = mid + 1; else m1 = mid; }
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (let i = m0; i < S.song.muted.length && S.song.muted[i].start <= t; i++) {
+          const n = S.song.muted[i], age = t - n.start;
+          if (age > 0.25) continue;
+          const x = xOf(geo, n.fret), y = geo.yOfStr(n.str), r = Math.max(6 * ui, Math.min(11 * ui, (geo.boardBot - geo.boardTop) / geo.nS * 0.32));
+          ctx.globalAlpha = 1 - age / 0.25;
+          ctx.strokeStyle = strColor(n.str);
+          ctx.lineWidth = 3 * ui;
+          ctx.beginPath();
+          ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r);
+          ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
+          ctx.stroke();
         }
         ctx.restore();
       }
@@ -1004,8 +1080,12 @@
         tW = r.width; tH = r.height; tdpr = dpr;
         tcv.width = Math.round(tW * dpr); tcv.height = Math.round(tH * dpr);
       }
-      const c = tctx, s = scale || 1, t = S.time;
-      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.drawInto(tctx, S, playX, scale, tW, tH);
+    },
+    // The strip drawn into any 2D context of width tW and height tH (the app's own strip, or a video frame)
+    drawInto(c, S, playX, scale, tW, tH) {
+      const s = scale || 1, t = S.time;
       c.fillStyle = '#fbfaf7';
       c.fillRect(0, 0, tW, tH);
       const pps = 150 * s;

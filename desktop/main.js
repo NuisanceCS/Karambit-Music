@@ -35,6 +35,7 @@ function createWindow() {
     minHeight: 560,
     backgroundColor: '#12141b',
     title: 'Karambit',
+    icon: path.join(__dirname, '..', 'img', 'logo.png'),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

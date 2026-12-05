@@ -1,5 +1,6 @@
 // The app's instrument sounds (Web Audio). Several synthesized voices, plus a recorded grand piano
-// (Salamander Grand Piano by Alexander Holm, CC BY 3.0) when its samples are in samples/salamander/.
+// (Salamander Grand Piano by Alexander Holm, CC BY 3.0) when its samples are in samples/salamander/,
+// and recorded guitars (samples/guitar-*/, see samples/GUITAR-SOURCES.txt).
 (function () {
   const P = (window.PIANO = window.PIANO || {});
   let ctx = null, master = null, noiseBuf = null;
@@ -274,7 +275,7 @@
     plucked.set(key, buf);
     return buf;
   }
-  const guitar = (kind) => (m, vel, t, out) => {
+  const pluckedGuitar = (kind) => (m, vel, t, out) => {
     const k = GUITARS[kind];
     const buf = pluckBuffer(kind, m, ctx.sampleRate);
     const src = ctx.createBufferSource();
@@ -297,10 +298,113 @@
     return { sources: [src], length: buf.duration };
   };
 
+  // ---------------------------------------------------------------- recorded guitars
+  // From the tonejs-instruments sample collection (github.com/nbrosowsky/tonejs-instruments, CC BY 3.0):
+  // steel-string: University of Iowa Electronic Music Studios recordings (free for any use);
+  // nylon: "ClassicalGuitar-multisampled" by quartertone on Freesound (CC BY 4.0);
+  // clean electric: Karoryfer Samples (free). Notes in between are pitched from the nearest recording.
+  // Until a guitar's recordings have loaded (or if they're missing) it uses the plucked-string model above.
+  const GTR_SAMPLES = {
+    acoustic: { dir: 'guitar-acoustic', notes: 'A2 A3 A4 As2 As3 As4 B2 B3 B4 C3 C4 C5 Cs3 Cs4 Cs5 D2 D3 D4 D5 Ds2 Ds3 Ds4 E2 E3 E4 F2 F3 F4 Fs2 Fs3 Fs4 G2 G3 G4 Gs2 Gs3 Gs4' },
+    nylon: { dir: 'guitar-nylon', notes: 'A2 A3 A4 A5 As5 B1 B2 B3 B4 Cs3 Cs4 Cs5 D2 D3 Ds4 Ds5 E2 E3 E4 E5 Fs2 Fs3 Fs4 Fs5 G3 G5 Gs2 Gs4 Gs5' },
+    electric: { dir: 'guitar-electric', gain: 1.4, notes: 'A2 A3 A4 A5 C3 C4 C5 C6 Cs2 Ds3 Ds4 Ds5 E2 Fs2 Fs3 Fs4 Fs5' },
+  };
+  const NOTE_PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  const midiOfName = (n) => { const m = /^([A-G])(s?)(\d)$/.exec(n); return 12 * (+m[3] + 1) + NOTE_PC[m[1]] + (m[2] ? 1 : 0); };
+  const gtrSets = {}; // kind -> { buffers: midi -> { buf, norm }, list: recorded midis, state, promise }
+  function loadGuitar(kind) {
+    const spec = GTR_SAMPLES[kind];
+    if (!spec) return Promise.resolve(false);
+    const st = gtrSets[kind] || (gtrSets[kind] = { buffers: new Map(), list: [], state: 'none', promise: null });
+    if (st.promise) return st.promise;
+    ensure();
+    st.state = 'loading';
+    st.promise = Promise.all(spec.notes.split(' ').map(async (name) => {
+      const r = await fetch(`samples/${spec.dir}/${name}.mp3`);
+      if (!r.ok) throw new Error('missing ' + name);
+      const buf = await ctx.decodeAudioData(await r.arrayBuffer());
+      // even out the recordings: each note's attack is brought to the same peak
+      let peak = 0;
+      for (let c = 0; c < buf.numberOfChannels; c++) {
+        const d = buf.getChannelData(c);
+        for (let i = 0, n = Math.min(d.length, buf.sampleRate * 0.4); i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
+      }
+      st.buffers.set(midiOfName(name), { buf, norm: peak > 0.01 ? 0.6 / peak : 1 });
+    })).then(() => { st.list = [...st.buffers.keys()].sort((a, b) => a - b); st.state = 'ready'; return true; })
+      .catch((e) => { console.warn('Recorded guitar not available:', e.message); st.state = 'missing'; st.promise = null; st.buffers.clear(); return false; });
+    return st.promise;
+  }
+  const guitar = (kind) => {
+    const synth = pluckedGuitar(kind);
+    return (m, vel, t, out) => {
+      const st = gtrSets[kind];
+      if (!st || st.state !== 'ready') return synth(m, vel, t, out);
+      let base = st.list[0]; // the nearest recording (the lower one on a tie: pitching up sounds more natural)
+      for (const x of st.list) if (Math.abs(x - m) < Math.abs(base - m)) base = x;
+      const { buf, norm } = st.buffers.get(base);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = Math.pow(2, (m - base) / 12);
+      const v = vel / 127;
+      const lp = ctx.createBiquadFilter(); // softer picking sounds darker
+      lp.type = 'lowpass';
+      lp.frequency.value = 1800 + 13000 * v * v;
+      const g = ctx.createGain();
+      g.gain.value = norm * 0.9 * (GTR_SAMPLES[kind].gain || 1) * (0.35 + 0.75 * v);
+      src.connect(lp).connect(g).connect(out);
+      src.start(t);
+      return { sources: [src], length: buf.duration / src.playbackRate.value };
+    };
+  };
+
+  // ---------------------------------------------------------------- the amp for the heavy guitar
+  // Every note of the heavy guitar goes through one amp together, as with a real one (a chord distorts as a
+  // whole, which is what gives a power chord its growl): a mid push, two stages of overdrive, then a
+  // speaker cabinet's tone (thump in the lows, scooped mids, no fizz up top). One amp per audio context.
+  const amps = new WeakMap();
+  function shaper(c, drive) {
+    const n = 2048, curve = new Float32Array(n), norm = Math.tanh(drive);
+    for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; curve[i] = Math.tanh(x * drive) / norm; }
+    const w = c.createWaveShaper();
+    w.curve = curve;
+    w.oversample = '4x';
+    return w;
+  }
+  function heavyAmp(c, dest) {
+    let a = amps.get(c);
+    if (a && a.dest === dest) return a.input;
+    const node = (type, f, g, q) => { const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; if (g != null) b.gain.value = g; if (q != null) b.Q.value = q; return b; };
+    const input = c.createGain();
+    const chain = [
+      node('highpass', 90, null, 0.7),     // keep the low end tight before the drive
+      node('peaking', 900, 7, 0.8),        // push the mids into the drive
+      Object.assign(c.createGain(), {}),   // drive
+      shaper(c, 2.5),
+      node('lowpass', 7000, null, 0.5),
+      Object.assign(c.createGain(), {}),
+      shaper(c, 1.6),
+      node('peaking', 110, 5, 1),          // the cabinet: thump
+      node('peaking', 480, -7, 0.9),       //   scooped mids
+      node('peaking', 2400, 4, 1.2),       //   bite
+      node('lowpass', 5200, null, 0.8),    //   no fizz
+      node('lowpass', 6500, null, 0.6),
+      Object.assign(c.createGain(), {}),   // level
+    ];
+    chain[2].gain.value = 18;
+    chain[5].gain.value = 3;
+    chain[12].gain.value = 0.18;
+    let n = input;
+    for (const x of chain) n = n.connect(x);
+    n.connect(dest);
+    amps.set(c, { dest, input });
+    return input;
+  }
+
   const VOICES = {
     acoustic: { name: 'Steel-string acoustic guitar', make: guitar('acoustic'), guitar: true },
     nylon: { name: 'Nylon-string (classical) guitar', make: guitar('nylon'), guitar: true },
     electric: { name: 'Clean electric guitar', make: guitar('electric'), guitar: true },
+    metal: { name: 'Heavy distorted electric (metal)', make: guitar('electric'), guitar: true, samples: 'electric', bus: heavyAmp },
     grand: { name: 'Grand piano (recorded)', make: grand },
     piano: { name: 'Piano', make: piano },
     soft: { name: 'Soft felt piano', make: soft },
@@ -310,13 +414,16 @@
     classic: { name: 'Simple (the original sound)', make: classic },
   };
   let current = 'piano';
+  // which guitar's recordings a voice plays (the heavy guitar plays the clean electric's through its amp)
+  const sampleKind = (key) => (VOICES[key] && VOICES[key].samples) || (GTR_SAMPLES[key] ? key : null);
 
   function makeVoice(midi, vel, when) {
     ensure();
     const t = Math.max(ctx.currentTime, when || 0) + 0.002;
     const env = ctx.createGain(); // overall level, used to let go of the key
-    env.connect(master);
-    const made = (VOICES[current] || VOICES.piano).make(midi, vel, t, env);
+    const V = VOICES[current] || VOICES.piano;
+    env.connect(V.bus ? V.bus(ctx, master) : master);
+    const made = V.make(midi, vel, t, env);
     const stopAt = (when) => made.sources.forEach((s) => { try { s.stop(when); } catch (e) {} });
     let releaseAt = Infinity;
     const voice = {
@@ -345,6 +452,7 @@
   async function renderOffline(events, seconds, key, fadeOut, onProgress) {
     ensure();
     if (key === 'grand' && sampled.state !== 'ready' && !(await loadSamples())) key = 'piano';
+    if (sampleKind(key)) await loadGuitar(sampleKind(key)); // (the plucked-string model if they're missing)
     const rate = ctx.sampleRate;
     const off = new OfflineAudioContext(2, Math.ceil(seconds * rate), rate);
     const comp = off.createDynamicsCompressor();
@@ -370,7 +478,7 @@
           const e = evs[next];
           const t = Math.max(0, e.at);
           const env = off.createGain();
-          env.connect(out);
+          env.connect(voice.bus ? voice.bus(off, out) : out);
           const made = voice.make(e.midi, e.vel, t, env);
           const rel = t + Math.max(0.08, e.dur);
           env.gain.setValueAtTime(1, rel);
@@ -410,10 +518,12 @@
         const ok = await loadSamples(onProgress);
         if (!ok) return false;
       }
+      if (sampleKind(key)) await loadGuitar(sampleKind(key)); // (the plucked-string model plays if they're missing)
       current = key;
       return true;
     },
     get samplesState() { return sampled.state; },
+    guitarState: (kind) => (gtrSets[kind] ? gtrSets[kind].state : 'none'),
     // Play a note for a fixed length (seconds); `when` (audio clock time) plays it later, exactly on time
     play(midi, dur, vel = 80, when) {
       if (!ctx || ctx.state !== 'running') ensure();

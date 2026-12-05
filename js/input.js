@@ -74,6 +74,8 @@
   // Polyphonic pitch detection is hard in general, but here we know which notes should come next,
   // so for each expected note we only ask: "did the energy at this note's harmonics just jump up?"
   const WEIGHTS = [1, 0.8, 0.6, 0.4, 0.3];
+  // frequency bands the strike detector watches on their own
+  const STRIKE_BANDS = [[80, 250], [250, 500], [500, 1000], [1000, 2000], [2000, 4000], [4000, 6000]];
   const mic = { on: false, stream: null, analyser: null, spec: null, wave: null, state: new Map(), free: new Map(), recent: new Map(), level: 0, threshold: 16, noise: null,
     leeway: 40, // how far out of tune (cents) a note may be and still count: guitars drift, pianos go out of tune
     // Below this pitch (Hz) the speaker or mic can't carry a note's fundamental, so a note is
@@ -126,7 +128,7 @@
     src.connect(mic.fast);
     mic.fastSpec = new Float32Array(mic.fast.frequencyBinCount);
     mic.energyHist = [];
-    mic.onsetAt = -1;
+    mic.onsetAt = -1; mic.strikeAt = -1; mic.loudOnsetAt = -1;
     mic.spec = new Float32Array(mic.analyser.frequencyBinCount);
     mic.wave = new Float32Array(2048);
     mic.state.clear();
@@ -165,77 +167,121 @@
     const nb = Math.min(spec.length, Math.ceil(6000 / binHz));
     if (!mic.noise || mic.noise.length !== nb) {
       mic.noise = new Float64Array(nb);
-      for (let b = 0; b < nb; b++) mic.noise[b] = Math.pow(10, spec[b] / 10);
+      for (let b = 0; b < nb; b++) mic.noise[b] = Math.max(1e-14, Math.pow(10, spec[b] / 10));
       mic.learnUntil = nowSec + 1.5;
     }
     // For the first 1.5 s just learn the room quickly; after that, learn slowly so notes don't count as noise.
     const warming = nowSec < mic.learnUntil;
     for (let b = 0; b < nb; b++) {
-      const p = Math.pow(10, spec[b] / 10);
       const n = mic.noise[b];
-      // (quick to come down, slow to go up, so the fading tail of a note doesn't count as room noise)
-      mic.noise[b] = n + (p - n) * (warming ? 0.15 : p < n ? 0.03 : p > n * 4 ? 0.0005 : 0.004);
+      if (warming) { mic.noise[b] = Math.max(1e-14, n + (Math.pow(10, spec[b] / 10) - n) * 0.15); continue; }
+      // Follows the room's usual flicker. A sound well above it (a note) raises it by at most 0.01 dB a
+      // check, so a long ringing chord or the fading tail of a note doesn't count as room noise; and
+      // when it's far below (20 dB), it comes down quickly in dB.
+      if (!isFinite(spec[b])) continue;
+      const p = Math.pow(10, spec[b] / 10);
+      if (p > n * 4) mic.noise[b] = n * 1.0023;
+      else if (p < n * 0.01) mic.noise[b] = Math.max(1e-14, n * Math.pow(p / n, 0.1));
+      else mic.noise[b] = n + (p - n) * (p < n ? 0.03 : 0.004);
     }
     mic.warming = warming;
     if (warming) return;
 
-    // Strike detector: did the total sound (80 Hz - 6 kHz) in the last ~20 ms jump by 4 dB or more
-    // compared with the quietest of the previous three checks (~75 ms)?
+    // Strike detectors: did the total sound (80 Hz - 6 kHz) in the last ~20 ms jump by 4 dB or more
+    // compared with the quietest of the previous three checks (~75 ms)? Or did one band of it
+    // jump by 6 dB? A soft note picked while loud chords ring barely moves the total, but its own
+    // band (lows, low mids, mids, upper mids, highs) jumps clearly.
     mic.fast.getFloatFrequencyData(mic.fastSpec);
     {
       const fb = mic.fast.context.sampleRate / mic.fast.fftSize;
-      const b0 = Math.ceil(80 / fb), b1 = Math.floor(6000 / fb);
-      let e = 0;
-      for (let b = b0; b <= b1; b++) e += Math.pow(10, mic.fastSpec[b] / 10);
+      const e = new Float64Array(STRIKE_BANDS.length + 1);
+      for (let k = 0; k < STRIKE_BANDS.length; k++) {
+        const [f0, f1] = STRIKE_BANDS[k];
+        for (let b = Math.ceil(f0 / fb); b < f1 / fb; b++) e[k] += Math.pow(10, mic.fastSpec[b] / 10);
+        e[STRIKE_BANDS.length] += e[k];
+      }
+      const total = e[STRIKE_BANDS.length];
+      // each band's usual noise: follows it straight down, creeps up ~0.5 dB a second
+      const fl = (mic.bandFloor = mic.bandFloor && mic.bandFloor.length === e.length ? mic.bandFloor : Float64Array.from(e));
+      for (let k = 0; k < e.length; k++) fl[k] = e[k] < fl[k] ? e[k] : fl[k] * 1.002;
       const hist = (mic.energyHist = mic.energyHist || []);
       if (hist.length >= 3) {
-        const before = Math.min(...hist);
-        mic.lastJump = 10 * Math.log10((e + 1e-30) / (before + 1e-30));
-        if (mic.lastJump > 4) mic.onsetAt = nowSec;
+        const jump = (k) => 10 * Math.log10((e[k] + 1e-30) / (Math.min(...hist.map((h) => h[k])) + 1e-30));
+        mic.lastJump = jump(STRIKE_BANDS.length);
+        // (a band only counts when it stands well above its own usual noise, so room rumble or hiss can't set it off)
+        let bandHit = false;
+        for (let k = 0; k < STRIKE_BANDS.length && !bandHit; k++) bandHit = e[k] > total * 0.05 && e[k] > mic.bandFloor[k] * 16 && jump(k) > 6;
+        if (mic.lastJump > 4 || bandHit) {
+          // (a strum's strings, or one note's lows building up after its highs, can set off a band again
+          // soon after: that's still the same strike unless the whole sound jumped)
+          if (nowSec - mic.onsetAt > 0.05 && (mic.lastJump > 4 || nowSec - mic.strikeAt > 0.2)) {
+            mic.strikeAt = nowSec; // where this strike started (it can set the detectors off for a few checks)
+          }
+          mic.onsetAt = nowSec;
+          if (mic.lastJump > 4) mic.loudOnsetAt = nowSec; // (the "any note" listener goes by these only)
+        }
       }
       hist.push(e);
       if (hist.length > 3) hist.shift();
     }
-    const struck = (st) => nowSec - mic.onsetAt < 0.15 && mic.onsetAt > st.lastHit;
+    // a strike was just heard, and it isn't the one this note was last heard at
+    const struck = (st) => (nowSec - mic.onsetAt < 0.15 || nowSec - mic.strikeAt < 0.2) && mic.strikeAt > st.lastHit;
 
+    // The sound just before the latest strike: the quietest each frequency was over the last ~100 ms
+    // (the analyser hears ~170 ms at once, so the latest checks already hold some of the new note).
+    // Notes still ringing from before are in it; taking it away leaves what was just played.
+    const hist = (mic.specHist = mic.specHist || []);
+    // (a strike lasts a few checks; the sound before it is taken at its start)
+    if (mic.strikeAt !== mic.preAt || !mic.pre || mic.pre.length !== nb) {
+      mic.preAt = mic.strikeAt;
+      const pre = (mic.pre = mic.pre && mic.pre.length === nb ? mic.pre : new Float64Array(nb));
+      for (let b = 0; b < nb; b++) {
+        let v = spec[b];
+        for (let j = Math.max(0, hist.length - 4); j < hist.length; j++) if (hist[j][b] < v) v = hist[j][b];
+        pre[b] = Math.pow(10, v / 10);
+      }
+    }
+    const freshOk = nowSec - mic.strikeAt < 0.3;
     const wanted = new Set(targets);
     for (const m of mic.state.keys()) if (!wanted.has(m)) mic.state.delete(m);
 
     // How far note m stands above the room noise (dB): all its harmonics together, and its
     // fundamental alone. The fundamental is what tells a note apart from the note an octave
     // lower, whose overtones land on the same frequencies.
-    const peak = (f) => {
+    // (fresh: only what got louder at the latest strike)
+    const pow = (b, fresh) => { const p = Math.pow(10, spec[b] / 10); return fresh ? Math.max(0, p - mic.pre[b] * 1.12) : p; };
+    const peak = (f, fresh) => {
       const c = Math.round(f / binHz);
       const span = Math.max(1, Math.round(c * (Math.pow(2, mic.leeway / 1200) - 1)));
       let p = 0, n = 0;
       for (let b = c - span; b <= c + span; b++) {
         if (b <= 0 || b >= nb) continue;
-        p = Math.max(p, Math.pow(10, spec[b] / 10));
+        p = Math.max(p, pow(b, fresh));
         n = Math.max(n, mic.noise[b]);
       }
       return [p, n];
     };
     // Power right now, averaged over a few bins around f (used for the gaps between harmonics).
-    const level = (f) => {
+    const level = (f, fresh) => {
       const c = Math.round(f / binHz);
       let p = 0, k = 0;
-      for (let b = c - 1; b <= c + 1; b++) if (b > 0 && b < nb) { p += Math.pow(10, spec[b] / 10); k++; }
+      for (let b = c - 1; b <= c + 1; b++) if (b > 0 && b < nb) { p += pow(b, fresh); k++; }
       return k ? p / k : 1e-30;
     };
-    const score = (m) => {
+    const score = (m, fresh) => {
       const f0 = 440 * Math.pow(2, (m - 69) / 12);
       let sig = 0, noise = 0, gaps = 0, h1 = 1, h1Peak = 0;
       for (let i = 0; i < WEIGHTS.length; i++) {
         const f = f0 * (i + 1);
         if (f >= 6000) break;
-        const [p, n] = peak(f);
+        const [p, n] = peak(f, fresh);
         sig += WEIGHTS[i] * p;
         noise += WEIGHTS[i] * n;
         // the quieter of the two gaps either side of this harmonic (the other may hold a chord note)
-        gaps += WEIGHTS[i] * Math.min(level(f - f0 / 2), level(f + f0 / 2));
+        gaps += WEIGHTS[i] * Math.min(level(f - f0 / 2, fresh), level(f + f0 / 2, fresh));
         if (i === 0) { h1 = p / (n + 1e-30); h1Peak = p; }
       }
-      const gap1 = Math.min(level(f0 / 2), level(f0 * 1.5));
+      const gap1 = Math.min(level(f0 / 2, fresh), level(f0 * 1.5, fresh));
       return {
         all: 10 * Math.log10((sig + 1e-30) / (noise + 1e-30)), // above the room's usual noise
         h1: 10 * Math.log10(h1),
@@ -246,6 +292,33 @@
       };
     };
 
+    // Where the sound that's new since `pre` really peaks near note m (in semitones, to a fraction). Right
+    // as a string is picked the analyser smears it (with ripples a note or so either side that can look
+    // like peaks of their own), so the note beside it can seem to be there. Read at the fundamental, or
+    // at the 2nd harmonic if that's too weak; m itself if neither has much new sound.
+    const truePitch = (m, pre, over, only) => {
+      for (const k of only ? [only] : [1, 2]) {
+        const f = k * 440 * Math.pow(2, (m - 69) / 12);
+        const b0 = Math.max(2, Math.floor((f * Math.pow(2, -1.5 / 12)) / binHz)), b1 = Math.min(nb - 2, Math.ceil((f * Math.pow(2, 1.5 / 12)) / binHz));
+        const fr = (b) => Math.max(1e-30, Math.pow(10, spec[b] / 10) - pre[b] * over);
+        let best = b0;
+        for (let b = b0; b <= b1; b++) if (fr(b) > fr(best)) best = b;
+        if (fr(best) < mic.noise[best] * 16) continue; // (not much of it here)
+        const y0 = Math.log(fr(best - 1)), y1 = Math.log(fr(best)), y2 = Math.log(fr(best + 1));
+        const den = y0 - 2 * y1 + y2, d = den < 0 ? Math.max(-0.5, Math.min(0.5, (0.5 * (y0 - y2)) / den)) : 0;
+        return 69 + 12 * Math.log2(((best + d) * binHz) / k / 440);
+      }
+      return only ? null : m;
+    };
+    const pitchSlack = Math.max(0.35, mic.leeway / 100); // (more than the tuning leeway off: the note beside it)
+
+    // Is there a peak of its own at f (within the tuning leeway), rather than just the slope of a peak beside it?
+    const ownPeak = (f) => {
+      const r = Math.pow(2, mic.leeway / 1200);
+      let b = Math.round(f / binHz);
+      for (let x = Math.max(1, Math.floor(f / r / binHz)); x <= Math.min(nb - 1, Math.ceil((f * r) / binHz)); x++) if (spec[x] > spec[b]) b = x;
+      return b > 1 && b < nb - 1 && spec[b] >= spec[b - 1] && spec[b] >= spec[b + 1];
+    };
     // Louder than the notes a half step either side (rejects near-misses). Compared at each note's
     // exact frequency bin; at the very bottom neighbouring notes share a bin, so it can't tell.
     // The note is found where it actually rings (within the tuning leeway), and its neighbours are measured a
@@ -254,9 +327,36 @@
       const f0 = 440 * Math.pow(2, (m - 69) / 12), r = Math.pow(2, mic.leeway / 1200);
       let b = Math.round(f0 / binHz);
       for (let x = Math.max(1, Math.floor(f0 / r / binHz)); x <= Math.min(nb - 1, Math.ceil((f0 * r) / binHz)); x++) if (spec[x] > spec[b]) b = x;
+      // a peak of its own: right as a note is picked, the analyser smears it over the pitches around it,
+      // and a note a step away would only be sitting on that slope
+      if (b > 1 && b < nb - 1 && (spec[b - 1] > spec[b] || spec[b + 1] > spec[b])) return false;
       const bl = Math.round(b / 1.059463), bh = Math.round(b * 1.059463);
       return bl === b || bh === b || (spec[b] > spec[bl] + 1 && spec[b] > spec[bh] + 1);
     };
+
+    // Is this really the note an octave lower? Its 2nd harmonic is note m's fundamental, but it also
+    // has its own fundamental (half m's pitch) and 3rd harmonic (1.5x), which note m doesn't.
+    // Judged on what was just played when there was a strike, so a chord ringing on doesn't count.
+    // A low string's fundamental takes ~0.1 s to build up, so when it's not clear yet: 'wait'.
+    const octaveBelow = (m, fresh) => {
+      const f0 = 440 * Math.pow(2, (m - 69) / 12);
+      const h1 = peak(f0, fresh)[0];
+      if (!(h1 > 0) || f0 / 2 < 65) return 'no'; // (nothing plays that low)
+      // (when judging what was just played, a pitch counts only if most of it is new: a ringing string's
+      // beating makes a little of it look new now and then)
+      const lv = (f) => { const v = level(f, fresh); return fresh && v < 0.4 * level(f) ? 0 : v; };
+      const l1 = lv(f0 / 2) / h1, l3 = lv(f0 * 1.5) / h1, l5 = lv(f0 * 2.5) / h1;
+      const weak = f0 / 2 < Math.max(140, mic.weakBelow); // (small mics barely carry that low)
+      // (each must be a peak of its own, not the slope of a note beside it)
+      const p1 = ownPeak(f0 / 2), p3 = ownPeak(f0 * 1.5);
+      // (a played note has next to nothing at those pitches. The 3rd harmonic must be there: every pick
+      // knocks the guitar's body, which booms around 100 Hz, right where a lower note's fundamental
+      // would be; a small mic may barely carry that fundamental, so then the 5th harmonic will do)
+      if (p3 && ((l3 > 0.005 && p1 && l1 > 0.03) || (weak && l3 > 0.03 && l5 > 0.01))) return 'yes';
+      return p3 && l3 > 0.002 ? 'wait' : 'no';
+    };
+    // A note ringing clearly right now (used to tell overtones of ringing notes from new notes)
+    const sounding = (m) => { const s = score(m); return s.all > mic.threshold && s.h1 > mic.threshold - 6 && tonal(s); };
 
     const present = []; // expected notes that are sounding right now
     for (const m of wanted) {
@@ -272,11 +372,15 @@
       const rise1 = s.h1 - st.base1;
       // 1. not digital silence, and a musical tone: clicks, taps and voices spread over all
       //    frequencies, a note has sharp peaks at its harmonics with quieter gaps in between
-      let ok = s.abs > -90 && tonal(s);
+      //    (in a chord with the same note an octave lower, like E3 and E4 in an E chord, that note's
+      //    overtones fill every gap, so then it's left to the other checks)
+      let ok = s.abs > -90 && (tonal(s) || (wanted.has(m - 12) && s.h1 > mic.threshold));
       // 2. the note's harmonics together stand well above the room noise, and either just got
       //    louder or a key strike was just heard (a repeated note may not get much louder)
       const hit = struck(st);
-      if (ok) ok = s.all > mic.threshold && (rise > 6 || rise1 > 8 || hit) && nowSec - st.lastHit > 0.15;
+      // (and not heard in the last 0.3 s: one pick's attack, or a strum's strings one after another,
+      // can set the strike detectors off more than once)
+      if (ok) ok = s.all > mic.threshold && (rise > 6 || rise1 > 8 || hit) && nowSec - st.lastHit > 0.3;
       // 3. its fundamental is there too. Its overtones alone could be a higher note
       //    (C3's overtones include C4 and G4). Laptop mics and small speakers carry low
       //    fundamentals weakly, so low notes get more leeway.
@@ -284,6 +388,22 @@
       // 4. louder than the notes a half step either side (rejects near-misses)
       //    Compared at each note's exact frequency bin; at the very bottom notes share a bin, so skip.
       if (ok) ok = neighborOk(m);
+      // 5. right after a strike, judge on only what was just played: a note that was already ringing
+      //    (from a chord, or the note before) and wasn't picked again drops out here
+      if (ok && freshOk) {
+        const fr = score(m, true);
+        // (and what's new is a good part of what's there: a ringing string's own swell or beating isn't a pick)
+        ok = (fr.all > mic.threshold - 4 && fr.h1 > mic.threshold - (m < 52 ? 18 : 10) && fr.all > s.all - 6 && fr.h1 > s.h1 - 7) ||
+          (rise > 6 && rise1 > 6 && !hit);
+        // (and the new sound peaks at this note's pitch, not at the note beside it)
+        if (ok) ok = Math.abs(truePitch(m, mic.pre, 1.12) - m) <= pitchSlack;
+      }
+      // 6. not the note an octave lower (its overtones sit on this note's pitches), unless that's expected too
+      if (ok && !wanted.has(m - 12)) {
+        const oct = st.octAt === mic.strikeAt ? 'yes' : octaveBelow(m, freshOk);
+        if (oct === 'yes') { ok = false; st.octAt = mic.strikeAt; } // (not for the rest of this strike)
+        else if (oct === 'wait' && hit && nowSec - mic.strikeAt < 0.12) ok = false; // look again in a moment
+      }
       const info = () => ({ snr: +s.all.toFixed(1), h1: +s.h1.toFixed(1), tone: +s.tone.toFixed(1), tone1: +s.tone1.toFixed(1), rise: +rise.toFixed(1), rise1: +rise1.toFixed(1), dBFS: +s.abs.toFixed(1) });
       if (mic.debugOn) (mic.debug = mic.debug || {})[m] = info();
       if (s.all > mic.threshold) present.push(m);
@@ -301,39 +421,60 @@
     // Each key strike is transcribed once, ~120 ms after it, from only the sound that got louder at
     // that strike (notes still ringing from before, and the room, drop out). See transcribe().
     for (const [m, at] of mic.recent) if (nowSec - at > 0.4) mic.recent.delete(m);
-    const hist = (mic.specHist = mic.specHist || []);
     // (bursts within 0.2 s of a strike count as part of it, unless it turned out to be just a click)
-    if (mic.onsetAt !== mic.lastOnset && (mic.onsetAt - (mic.anyOnset || -9) > 0.2 || (mic.anyDone && !mic.anyFoundSome))) {
-      mic.anyOnset = mic.onsetAt;
+    // (only strikes the whole sound jumped at: one band alone jumps at room flicker now and then)
+    if (mic.loudOnsetAt !== mic.lastOnset && (mic.loudOnsetAt - (mic.anyOnset || -9) > 0.2 || (mic.anyDone && !mic.anyFoundSome))) {
+      mic.anyOnset = mic.loudOnsetAt;
       mic.anyDone = false;
-      // the sound just before the strike: the quietest each frequency was over the last ~100 ms
-      // (the analyser hears ~170 ms at once, so the latest checks already hold some of the new note)
-      const pre = (mic.pre = mic.pre && mic.pre.length === nb ? mic.pre : new Float64Array(nb));
-      for (let b = 0; b < nb; b++) {
-        let v = spec[b];
-        for (let j = Math.max(0, hist.length - 4); j < hist.length; j++) if (hist[j][b] < v) v = hist[j][b];
-        pre[b] = Math.pow(10, v / 10);
-      }
+      mic.anyPre = Float64Array.from(mic.pre);
     }
     const snap = hist.length >= 8 ? hist.shift() : new Float32Array(nb);
     snap.set(spec.subarray(0, nb));
     hist.push(snap);
-    mic.lastOnset = mic.onsetAt;
+    mic.lastOnset = mic.loudOnsetAt;
     if (!mic.anyDone && mic.anyOnset > 0 && nowSec - mic.anyOnset >= 0.12) {
       mic.anyDone = true;
       const lo = Math.max(36, range.lo), hi = Math.min(100, range.hi);
       const dbg = mic.debugOn ? [] : null;
-      const notes = transcribe(spec, nb, binHz, mic.pre, mic.noise, lo, hi, mic.threshold, dbg);
+      const notes = transcribe(spec, nb, binHz, mic.anyPre, mic.noise, lo, hi, mic.threshold, dbg);
       mic.anyFoundSome = notes.length > 0;
       if (dbg) { mic.anyDebug = dbg; (mic.anyLog = mic.anyLog || []).push({ at: +nowSec.toFixed(2), dbg }); if (mic.anyLog.length > 12) mic.anyLog.shift(); }
       if (mic.calib) { mic.calib(notes, notes.probe); return; } // calibrating: report, don't play
-      const shown = (mic.anyShown = mic.anyShown || new Map());
+      // Low notes (below E3) can't be told from the note beside them this soon after a strike (the
+      // analyser needs longer to resolve low pitches), so they're looked at again a little later.
+      mic.anyLater = [];
       for (const n of notes) {
-        if (wanted.has(n.m) || mic.recent.has(n.m)) continue; // expected notes are handled above
-        if (nowSec - (shown.get(n.m) || -1) < 0.25) continue;
-        shown.set(n.m, nowSec);
-        emit(n.m, 'mic-any');
+        if (n.m < 52) mic.anyLater.push({ m: n.m, at: nowSec + 0.13, onset: mic.anyOnset });
+        else considerAny(n.m);
       }
+    }
+    if (mic.anyLater && mic.anyLater.length) {
+      mic.anyLater = mic.anyLater.filter((x) => x.onset === mic.anyOnset); // (a new strike: dropped)
+      for (const x of mic.anyLater.filter((x) => nowSec >= x.at)) considerAny(x.m);
+      mic.anyLater = mic.anyLater.filter((x) => nowSec < x.at);
+    }
+
+    // A note the "any note" listener heard: show it (it's not an expected note), unless it's a leftover.
+    function considerAny(m) {
+      if (wanted.has(m) || mic.recent.has(m)) return; // expected notes are handled above
+      // Overtones of a note that's ringing (an octave, an octave and a fifth, two octaves up) and
+      // the note a half step from an expected note that's clearly the louder one are leftovers,
+      // not new notes. (Each would count as a wrong note.)
+      if ([12, 19, 24].some((d) => mic.recent.has(m - d) || (m - d >= 28 && sounding(m - d)))) return;
+      // ...and an octave below a ringing note: every pick knocks the guitar's body, which booms low
+      // (~100 Hz), and with the ringing note's own pitch as its "2nd harmonic" that looks like a note
+      if (mic.recent.has(m + 12) || sounding(m + 12)) return;
+      if ([-1, 1].some((d) => mic.recent.has(m + d) || (wanted.has(m + d) && sounding(m + d) && neighborOk(m + d)))) return;
+      // the new sound peaks at this note's pitch, not at the note beside it
+      const tp = truePitch(m, mic.anyPre, 1.26);
+      if (Math.abs(tp - m) > pitchSlack) return;
+      // a low note must show at least two of its first three harmonics, newly sounding and in tune (the
+      // guitar body's boom at each pick is a single low peak)
+      if (m < 52 && [1, 2, 3].filter((k) => { const x = truePitch(m, mic.anyPre, 1.26, k); return x != null && Math.abs(x - m) <= pitchSlack; }).length < 2) return;
+      const shown = (mic.anyShown = mic.anyShown || new Map());
+      if (nowSec - (shown.get(m) || -1) < 0.25) return;
+      shown.set(m, nowSec);
+      emit(m, 'mic-any');
     }
   }
 
