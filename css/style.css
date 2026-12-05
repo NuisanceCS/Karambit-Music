@@ -1012,3 +1012,10 @@ body:not(.guitar) .gtr-only, body.guitar .piano-only { display: none; }
   .vs-est { display: none; }
 }
 
+
+/* the update notice at the bottom of Settings */
+.update-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin: 10px 0 4px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); font-size: 12px; color: #8b93a7; }
+.update-row.new { color: #dfe6f5; background: rgba(77,154,255,.12); border: 1px solid rgba(77,154,255,.35); border-radius: 8px; padding: 8px 10px; }
+.update-row .update-get { flex: none; padding: 5px 12px; border-radius: 6px; background: #3b82f6; color: #fff; font-weight: 600; text-decoration: none; }
+.update-row .update-get:hover { background: #4f93ff; }
+.update-row .update-retry { flex: none; padding: 3px 8px; font-size: 12px; }

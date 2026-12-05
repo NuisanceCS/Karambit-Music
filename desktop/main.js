@@ -92,6 +92,8 @@ app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
   }
 
+  ipcMain.on('karambit:version', (e) => { e.returnValue = app.getVersion(); });
+
   // Sheet music and tab saved as a PDF (from the Score page): the page's print layout, into Downloads
   ipcMain.handle('karambit:savePdf', async (e, name) => {
     const data = await e.sender.printToPDF({ printBackground: true, preferCSSPageSize: true });
