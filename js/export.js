@@ -102,7 +102,7 @@
   // The staff of a piano part's grand staff that isn't wanted (1 the right hand's, 2 the left's) taken out of the
   // MusicXML: its notes, clef and words go, and the notes left keep their places in the bar.
   function keepStaff(xml, keep) {
-    return xml.replace(/<part\b[^>]*>[\s\S]*?<\/part>/g, (part) => {
+    return xml.replace(/<part\s[^>]*>[\s\S]*?<\/part>/g, (part) => {
       if (!/<staves>\s*2\s*<\/staves>/.test(part)) return part; // (one staff: left as it is)
       return part.replace(/(<measure\b[^>]*>)([\s\S]*?)(<\/measure>)/g, (all, open, body, close) => open + oneStaff(body, keep) + close);
     });
@@ -293,7 +293,7 @@
     } finally { job.done(); }
   }
   const hasLyrics = () => !!(S().baseSong && (S().baseSong.lyrics || []).some((x) => x.text));
-  const bothHands = () => { const b = S().baseSong; return !!(b && !b.chordOnly && b.notes.some((n) => n.hand === 'L') && b.notes.some((n) => n.hand !== 'L')); };
+  const bothHands = () => { const b = S().baseSong; return !!(b && !b.chordOnly && b.notes.some((n) => n.hand === 'L') && b.notes.some((n) => n.hand === 'R' || n.hand == null)); };
 
   const JOBS = {
     async pianoPdf() {
@@ -310,8 +310,13 @@
         const song = S().song;
         const two = bothHands();
         const groups = two
-          ? [['R', 'Right hand'], ['L', 'Left hand']].filter(([h]) => hands[h]).map(([h, name]) => ({ name, program: 0, notes: song.notes.filter((n) => (n.hand === 'L') === (h === 'L')) }))
-          : [{ name: 'Piano', program: 0, notes: song.notes }];
+          ? [['R', 'Right hand'], ['L', 'Left hand']].filter(([h]) => hands[h]).map(([h, name]) => ({ name, program: 0, notes: song.notes.filter((n) => !P.isMelody(n.hand) && (n.hand === 'L') === (h === 'L')) }))
+          : [{ name: 'Piano', program: 0, notes: song.notes.filter((n) => !P.isMelody(n.hand)) }];
+        // the song's other instruments (a singer's line...), each a track of its own, with both hands
+        if (!two || (hands.R && hands.L)) {
+          const mels = (S().baseSong.melodies || []).map((m) => ({ name: m.name, program: m.program || 0, notes: song.notes.filter((n) => n.hand === m.id) })).filter((g) => g.notes.length);
+          groups.unshift(...mels);
+        }
         download(midiFile(song, groups, S().baseSong.lyrics), songName() + (two && handLabel() ? ' (' + handLabel().toLowerCase() + ')' : '') + '.mid', 'audio/midi');
       });
     },

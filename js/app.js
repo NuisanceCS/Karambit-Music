@@ -11,7 +11,8 @@
     song: null,
     steps: [], stepIdx: 0,
     time: 0, playing: false, waiting: false, finished: false,
-    mode: 'wait', hands: 'both', tempo: 1,
+    mode: 'wait', tempo: 1,
+    play: new Set(['R', 'L']), // the parts you play: the hands 'R' and 'L', and a song's other instruments ('M', 'M2'...)
     range: { lo: 48, hi: 84 },
     held: new Map(),   // midi -> 'good' | 'bad' | 'heard'  (keys held right now)
     keyFx: new Map(),  // midi -> {kind, until}  (short flashes, e.g. from the mic)
@@ -29,7 +30,8 @@
     gtr: null,          // guitar settings for the open song: { tuning, capo, frets, view, pattern }
     baseSong: null,     // the song as read from its file (S.song is the version for the instrument)
     strumTimes: [],     // song times of recent strums (for the strum pattern's ticks)
-    isActive: (n) => S.hands === 'both' || n.hand === S.hands,
+    // (a part turned off is played for you: a song's other instruments always, a hand with "Play the other hand")
+    isActive: (n) => S.instrument === 'guitar' || S.play.has(n.hand || 'R'),
     get currentStep() { return S.steps[S.stepIdx] || null; },
   };
   P.state = S; // handy for debugging in the console
@@ -53,6 +55,7 @@
     S.songKey = key || 'song:' + song.title + ':' + (song.notes.length || (song.chordList || []).length);
     S.origSong = song;
     S.baseSong = transposed(song); // (in the key chosen for it, if one was)
+    S.play = new Set(['R', 'L']); // (each song starts with both hands, its other instruments played for you)
     try {
       setupSong(false);
     } catch (err) {
@@ -502,6 +505,29 @@
     $('sheetMinBtn').onclick = () => { setSheetMin(!S.opts.sheetMin); $('sheetMinBtn').blur(); };
   }
 
+  // The sheet music without the staves of the parts turned off (null: all of it).
+  // { xml, staves: the places in song.staffMap of the staves kept, in the order drawn }
+  P.sheetView = (song) => {
+    const hs = song.handStaves, map = song.staffMap;
+    if (!hs || !map || S.instrument !== 'piano' || !song.xml) return null;
+    const on = new Set();
+    for (const [h, gs] of Object.entries(hs)) if (S.play.has(h)) gs.forEach((g) => on.add(g));
+    if (!on.size || on.size === map.length) return null;
+    const keep = map.map((_, g) => on.has(g));
+    let pi = -1;
+    const removed = new Set();
+    let xml = song.xml.replace(/<part\s[^>]*>[\s\S]*?<\/part>/g, (part) => {
+      pi++;
+      const gs = map.map((m, g) => (m.part === pi ? g : -1)).filter((g) => g >= 0);
+      const kept = gs.filter((g) => keep[g]);
+      if (!kept.length) { removed.add((/<part\s+id="([^"]*)"/.exec(part) || [])[1]); return ''; }
+      if (kept.length < gs.length && gs.length === 2 && P.Export) return P.Export.keepStaff(part, map[kept[0]].staff);
+      return part;
+    });
+    xml = xml.replace(/<score-part\b[^>]*id="([^"]*)"[^>]*>[\s\S]*?<\/score-part>/g, (sp, id) => (removed.has(id) ? '' : sp));
+    return { xml, staves: map.map((_, g) => g).filter((g) => keep[g]) };
+  };
+
   async function loadSheet() {
     const wrap = $('sheetWrap');
     wrap.classList.toggle('hidden', !S.opts.sheet);
@@ -561,7 +587,7 @@
   // All notes sounding at time t (just started or still held), named as a chord if they form one.
   // hand: only that hand's notes ('L' or 'R'), or both when left out.
   function chordAt(t, hand) {
-    const notes = S.song.notes.filter((n) => (!hand || n.hand === hand) && n.start <= t + 0.04 && n.start + n.dur > t + 0.05);
+    const notes = S.song.notes.filter((n) => (hand ? n.hand === hand : !P.isMelody(n.hand)) && n.start <= t + 0.04 && n.start + n.dur > t + 0.05);
     // Unspelled (MIDI) notes are named to suit the key: flats in flat keys, and for chords borrowed from a flat side (♭VI, ♭VII...)
     const key = S.musicKey;
     let chord = P.chordName(notes, key && key.fifths < 0);
@@ -584,7 +610,7 @@
     const changes = (hand, keep, side) => {
       let lastSym = null, lastT = -1;
       for (const n of notes) {
-        if (hand && n.hand !== hand) continue;
+        if (hand ? n.hand !== hand : P.isMelody(n.hand)) continue;
         if (n.start - lastT < 0.04) continue;
         lastT = n.start;
         const c = chordAt(n.start, hand);
@@ -959,7 +985,7 @@
     while (S.audioCursor < notes.length && notes[S.audioCursor].start < next) {
       const n = notes[S.audioCursor++];
       // (in Listen, a Guitar Pro file's band plays your part itself)
-      if (!strumming && (S.mode === 'listen' ? !band : !S.isActive(n) && S.opts.other)) P.Synth.play(n.midi, pedalDur(n) / S.tempo, n.vel);
+      if (!strumming && (S.mode === 'listen' ? !band : !S.isActive(n) && (S.opts.other || P.isMelody(n.hand) || !(S.play.has('R') || S.play.has('L'))))) P.Synth.play(n.midi, pedalDur(n) / S.tempo, n.vel);
       if (S.mode === 'listen') n.hit = true;
     }
     // the other hand (a piano piece on the guitar), when "Hear both" is on
@@ -1081,12 +1107,40 @@
     lb.title = looping ? 'Looping this part. Click to stop looping'
       : armed ? 'Now press again where the part ends'
       : 'Practise one part on repeat: press at the start of the part, then at its end';
-    for (const [id, v] of [['modeSeg', S.mode], ['handsSeg', S.hands]]) {
+    fillPartButtons();
+    for (const btn of $('handsSeg').children) {
+      const on = S.play.has(btn.dataset.v);
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on);
+    }
+    for (const [id, v] of [['modeSeg', S.mode]]) {
       for (const btn of $(id).children) {
         btn.classList.toggle('on', btn.dataset.v === v);
         btn.setAttribute('aria-checked', btn.dataset.v === v);
       }
     }
+  }
+
+  // The song's parts, for the part buttons: the hands it has, then its other instruments
+  function songParts() {
+    const b = S.baseSong;
+    if (!b || !b.notes || b.chordOnly) return [];
+    const has = (h) => b.notes.some((n) => (n.hand || 'R') === h);
+    const out = [];
+    if (has('R')) out.push({ id: 'R', label: 'Right', title: 'The right hand (blue)', cls: 'r' });
+    if (has('L')) out.push({ id: 'L', label: 'Left', title: 'The left hand (orange)', cls: 'l' });
+    (b.melodies || []).forEach((m, k) => out.push({ id: m.id, label: m.name.length > 20 ? m.name.slice(0, 19) + '…' : m.name, title: m.name, color: P.Renderer.partColor(m.id) }));
+    return out;
+  }
+  let partsShown = '';
+  function fillPartButtons() {
+    const parts = songParts();
+    const sig = parts.map((p) => p.id + p.label).join('|');
+    if (sig === partsShown) return;
+    partsShown = sig;
+    const one = parts.length < 2;
+    $('handsSeg').innerHTML = parts.map((p) => `<button data-v="${p.id}" aria-pressed="true" title="${esc(p.title)}. On: you play it. Off: Karambit plays it for you and its staff leaves the sheet music"${one ? ' disabled' : ''}>` +
+      `<i class="dot${p.cls ? ' ' + p.cls : ''}"${p.color ? ` style="background:${p.color}"` : ''}></i>${esc(p.label)}</button>`).join('');
   }
 
   let toastTimer = null;
@@ -1581,8 +1635,8 @@
     add('Time signature', i.time ? i.time + (i.timeChanges ? ', changes during the song' : '') : '');
     add('Length', fmtTime(song.duration) + (S.tempo !== 1 ? ` (${fmtTime(song.duration / S.tempo)} at ${Math.round(S.tempo * 100)}%)` : ''));
     add('Bars', String((song.measures || song.bars || []).length || ''));
-    const rh = song.notes.filter((n) => n.hand === 'R').length;
-    add('Notes', `${song.notes.length} (right hand ${rh}, left hand ${song.notes.length - rh})`);
+    const count = (h) => song.notes.filter((n) => n.hand === h).length;
+    add('Notes', `${song.notes.length} (right hand ${count('R')}, left hand ${count('L')}${(song.melodies || []).map((m) => `, ${esc(m.name)} ${count(m.id)}`).join('')})`);
     const lo = Math.min(...song.notes.map((n) => n.midi)), hi = Math.max(...song.notes.map((n) => n.midi));
     add('Lowest / highest', P.noteName(lo) + ' to ' + P.noteName(hi));
     if (i.parts && i.parts.length) add('Instruments', i.parts.join(', '));
@@ -1836,12 +1890,19 @@
       updateButtons();
       b.blur();
     };
+    // each part is on (you play it) or off (Karambit plays it for you, and its staff leaves the sheet music)
     $('handsSeg').onclick = (e) => {
       const b = e.target.closest('button');
       if (!b) return;
-      S.hands = b.dataset.v;
+      const id = b.dataset.v;
+      const parts = songParts().map((p) => p.id);
+      if (S.play.has(id)) {
+        if (!parts.some((p) => p !== id && S.play.has(p))) { showToast('Keep at least one part on: that’s the one you play.', 3000); return; }
+        S.play.delete(id);
+      } else S.play.add(id);
       if (S.song) { rebuildSteps(); seekTo(S.time); }
       updateButtons();
+      loadSheet();
       b.blur();
     };
     const setTempo = (pct) => {

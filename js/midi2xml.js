@@ -312,7 +312,8 @@
   // Words on rests are listed per staff in restLyrics[si] (sorted), for voiceXml to split the rests at.
   function placeLyrics(input, staffVoices, staves, ms) {
     const starts = staffVoices.map((vs) => vs.map((v) => new Map(v.map((c) => [Math.round(c.on * 1000), c]))));
-    const restTaken = [new Set(), new Set()];
+    const restTaken = staves.map(() => new Set());
+    const all = staves.map((_, si) => si);
     const silentAt = (si, at) => !staffVoices[si].some((v) => v.some((c) => c.on <= at + 1e-9 && c.off > at + 1e-9));
     const onNote = (it, si) => {
       if (!staves[si].length) return false;
@@ -333,16 +334,17 @@
       return true;
     };
     for (const it of input) {
-      const order = it.si == null ? [0, 1] : [it.si, 1 - it.si];
+      // (a word from the file: the melody first, when there is one, then the right hand)
+      const order = it.si == null ? [...all.slice(2).filter((s) => staves[s].length), 0, 1] : [it.si, ...all.filter((s) => s !== it.si && s < 2)];
       // a word put on a rest in the editor stays on that staff; a word from the file goes on the nearest note
       const ok = it.exact
-        ? onNote(it, order[0]) || onRest(it, order[0]) || onNote(it, order[1]) || onRest(it, order[1])
+        ? order.some((si) => onNote(it, si) || onRest(it, si))
         : order.some((si) => onNote(it, si)) || order.some((si) => onRest(it, si));
       if (!ok) { it.on = it.u; if (it.si == null) it.si = staves[0].length ? 0 : 1; }
     }
-    const restLyrics = [0, 1].map((si) => input.filter((it) => it.rest && it.si === si).sort((a, b) => a.on - b.on));
+    const restLyrics = all.map((si) => input.filter((it) => it.rest && it.si === si).sort((a, b) => a.on - b.on));
     // begin / middle / end of each word, per staff, in score order
-    for (const si of [0, 1]) {
+    for (const si of all) {
       const list = input.filter((it) => it.placed && it.si === si).sort((a, b) => a.on - b.on);
       list.forEach((it, k) => {
         const prevJoins = k > 0 && list[k - 1].joinNext;
@@ -469,7 +471,7 @@
 
     const els = []; // one per written value: {len, trip, beat, chord, tieStop, tieStart}
     for (const sg of segs) {
-      const ps = pieces(m, staff, sg.a - m.start, sg.b - m.start);
+      const ps = pieces(m, opts.grid || staff, sg.a - m.start, sg.b - m.start); // (grid: the staff the rhythm grids were made for)
       ps.forEach((pc, k) => {
         els.push({
           ...pc,
@@ -541,15 +543,20 @@
   //     tab: { tuning (lowest string first), capo, name }: a guitar tab instead, every note on the one staff with
   //     its string and fret (notes: str, 1 = the highest string, and fret, counted from the nut)
   //     endTick: where the music ends, when bars of rest follow the last note (else the bars stop at the last note)
-  P.midiToScore = function ({ tpq, notes, timeSigs, keySigs, toSec, lyrics, lyricItems, tab, endTick }) {
+  //     melodies: [{id, name}]: the other instruments, notes with those hands ('M', 'M2'...), each written as a
+  //     part of its own above the piano (out: melodies, how many)
+  P.midiToScore = function ({ tpq, notes, timeSigs, keySigs, toSec, lyrics, lyricItems, tab, endTick, melodies }) {
+    const mels = tab ? [] : melodies || [];
+    const melStaff = new Map(mels.map((m, k) => [m.id, 3 + k])); // (staves 1 and 2 are the piano's)
     if (!notes.length) return null;
     const toU = (tick) => (tick * D) / tpq;
-    let ns = notes.map((n) => ({ midi: n.midi, on: toU(n.on), off: toU(n.off), staff: !tab && n.hand === 'L' ? 2 : 1, str: n.str, fret: n.fret }));
+    let ns = notes.map((n) => ({ midi: n.midi, on: toU(n.on), off: toU(n.off), staff: tab ? 1 : n.hand === 'L' ? 2 : melStaff.get(n.hand) || 1, str: n.str, fret: n.fret }));
     const endRaw = Math.max(...ns.map((n) => n.off), endTick ? toU(endTick) : 0);
     const ms = buildMeasures(timeSigs.map((t) => ({ u: toU(t.tick), num: t.num, den: t.den })), endRaw);
 
-    for (const s of [1, 2]) findArpeggios(ns.filter((n) => n.staff === s));
-    for (const s of [1, 2]) pickGrids(ms, ns.filter((n) => n.staff === s), s);
+    const SN = [1, 2, ...mels.map((m, k) => 3 + k)];
+    for (const s of SN) findArpeggios(ns.filter((n) => n.staff === s));
+    for (const s of SN) pickGrids(ms, ns.filter((n) => n.staff === s), s);
     for (const n of ns) {
       const dur = n.off - n.on;
       n.on = snap(ms, n.staff, n.on, false, dur);
@@ -561,7 +568,7 @@
     }
     // Tidy each staff: drop repeats, stop a pitch before it sounds again, and close small gaps
     // left by MIDI playback shortening notes (so a quarter note isn't written as a dotted eighth + rest).
-    const staves = [1, 2].map((s) => ns.filter((n) => n.staff === s).sort((a, b) => a.on - b.on || a.midi - b.midi));
+    const staves = SN.map((s) => ns.filter((n) => n.staff === s).sort((a, b) => a.on - b.on || a.midi - b.midi));
     for (let si = 0; si < staves.length; si++) {
       const list = staves[si];
       const lastOf = new Map();
@@ -580,8 +587,9 @@
       }
       staves[si] = findTremolos(list, ms);
     }
-    const used = staves.filter((l) => l.length);
+    const used = staves.slice(0, 2).filter((l) => l.length);
     const twoStaves = used.length === 2;
+    const nm = mels.length;
     const endU = Math.max(...ns.map((n) => n.off), endTick ? toU(endTick) : 0);
     while (ms[ms.length - 1].start + ms[ms.length - 1].len < endU - 1e-9) {
       const last = ms[ms.length - 1];
@@ -591,8 +599,9 @@
 
     const staffVoices = staves.map((l) => buildVoices(l));
     // Lyrics: from the file (by tick), or the song's edited lyrics (by bar and beat)
-    const outStaff = (si) => (twoStaves ? si : 0);
-    const siOfStaff = (g) => (twoStaves ? (g === 1 ? 1 : 0) : staves[0].length ? 0 : 1);
+    // (g: the place in song.staffMap, in the order drawn: the other instruments first, then the piano's staves)
+    const outStaff = (si) => (si >= 2 ? si - 2 : nm + (twoStaves ? si : 0));
+    const siOfStaff = (g) => (g < nm ? g + 2 : twoStaves ? (g - nm === 1 ? 1 : 0) : staves[0].length ? 0 : 1);
     const input = lyricItems
       // (q is stored rounded, so 1⅔ comes back as 1.6667: every note starts on a whole unit, so round to it)
       ? lyricItems.filter((it) => ms[it.mi]).map((it) => ({ u: Math.round(ms[it.mi].start + it.q * D), si: siOfStaff(it.g || 0), exact: true,
@@ -613,8 +622,12 @@
       return k;
     };
     const oneClef = used.length === 1 && used[0] === staves[1] ? 'F' : 'G';
+    const avgOf = (l) => l.reduce((s, n) => s + n.midi, 0) / (l.length || 1);
+    const clefOf = (si) => (avgOf(staves[si]) < 60 ? 'F' : 'G'); // (mostly below middle C: the bass clef)
 
     const ptrs = staffVoices.map(() => [{ i: 0 }, { i: 0 }]);
+    // one part: the piano's staves (sis 0 and 1), or one other instrument (si 2 and up)
+    const partBody = (sis, melody) => {
     let prevKey = null, prevTime = '';
     let body = '';
     ms.forEach((m, mi) => {
@@ -632,6 +645,9 @@
         }).join('');
         // (guitar music is written an octave above where it sounds)
         attr += `<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>-1</octave-change></transpose><clef><sign>TAB</sign><line>5</line></clef><staff-details><staff-lines>${tab.tuning.length}</staff-lines>${lines}${tab.capo ? `<capo>${tab.capo}</capo>` : ''}</staff-details>`;
+      } else if (mi === 0 && melody) {
+        const c = clefOf(sis[0]);
+        attr += `<clef><sign>${c}</sign><line>${c === 'G' ? 2 : 4}</line></clef>`;
       } else if (mi === 0) {
         attr += twoStaves
           ? '<staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef>'
@@ -643,12 +659,12 @@
 
       const parts = [];
       staffVoices.forEach((voices, si) => {
-        if (!staves[si].length) return;
-        const staff = twoStaves ? si + 1 : 1;
-        const vBase = si === 0 ? 1 : 5;
+        if (!sis.includes(si) || !staves[si].length) return;
+        const staff = melody ? 1 : twoStaves ? si + 1 : 1;
+        const vBase = si === 1 ? 5 : 1;
         const capo = tab ? tab.capo || 0 : 0;
-        const second = voiceXml(m, voices[1], ptrs[si][1], vBase + 1, staff, { fifths: key.fifths, optional: true, hiddenRests: true, stem: 'down', capo });
-        const first = voiceXml(m, voices[0], ptrs[si][0], vBase, staff, { fifths: key.fifths, stem: second ? 'up' : null, restLyrics: restLyrics[si], capo });
+        const second = voiceXml(m, voices[1], ptrs[si][1], vBase + 1, staff, { fifths: key.fifths, optional: true, hiddenRests: true, stem: 'down', capo, grid: melody ? si + 1 : null });
+        const first = voiceXml(m, voices[0], ptrs[si][0], vBase, staff, { fifths: key.fifths, stem: second ? 'up' : null, restLyrics: restLyrics[si], capo, grid: melody ? si + 1 : null });
         parts.push(first);
         if (second) parts.push(second);
       });
@@ -656,12 +672,18 @@
       if (mi === ms.length - 1) body += '<barline location="right"><bar-style>light-heavy</bar-style></barline>';
       body += '</measure>';
     });
+    return body;
+    };
 
+    const pianoPart = `<part id="P1">${partBody([0, 1], false)}</part>`;
+    const melParts = mels.map((m, k) => `<part id="PM${k + 1}">${partBody([k + 2], true)}</part>`).join('');
     const xml = '<?xml version="1.0" encoding="UTF-8"?>' +
-      '<score-partwise version="3.1"><part-list><score-part id="P1"><part-name>' + esc(tab ? tab.name || 'Guitar' : 'Piano') + '</part-name></score-part></part-list>' +
-      `<part id="P1">${body}</part></score-partwise>`;
+      '<score-partwise version="3.1"><part-list>' +
+      mels.map((m, k) => `<score-part id="PM${k + 1}"><part-name>${esc(m.name || 'Melody')}</part-name></score-part>`).join('') +
+      '<score-part id="P1"><part-name>' + esc(tab ? tab.name || 'Guitar' : 'Piano') + '</part-name></score-part></part-list>' +
+      melParts + pianoPart + '</score-partwise>';
     const sec = (u) => toSec((u * tpq) / D);
     const measures = ms.map((m, i) => ({ index: i, start: sec(m.start), end: sec(m.start + m.len), lenQ: m.len / D }));
-    return { xml, measures, lyricItems: items, staffCount: twoStaves ? 2 : 1 };
+    return { xml, measures, lyricItems: items, staffCount: twoStaves ? 2 : 1, melodies: nm };
   };
 })();

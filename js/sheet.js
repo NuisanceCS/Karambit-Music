@@ -13,6 +13,7 @@
                   // (every note, plus each eighth of silence on a staff, marked rest: true)
   let staffBands = []; // per staff: {top, bottom} in score pixels
   let scale = 1; // how big the score is drawn (the strip can be resized): 1 = as rendered
+  let gmap = null; // with staves left out (parts turned off): drawn staff -> its place in song.staffMap
 
   // Where each note is, for clicking on notes in the lyrics editor; and spots along rests, for words
   // sung over silence (every eighth note where nothing sounds on that staff)
@@ -23,8 +24,9 @@
     const qOf = (se) => Math.round(se.relInMeasureTimestamp.RealValue * 4 * 1e4) / 1e4;
     const midX = (se) => { const ps = se.PositionAndShape; return (ps.AbsolutePosition.x + (ps.BorderLeft + ps.BorderRight) / 2) * z; };
     osmd.GraphicSheet.MeasureList.forEach((staves, mi) => {
-      staves.forEach((gm, g) => {
+      staves.forEach((gm, gv) => {
         if (!gm) return;
+        const g = gmap ? gmap[gv] : gv;
         const top = gm.PositionAndShape.AbsolutePosition.y * z;
         const bottom = top + 4 * z; // five staff lines span four units
         if (!staffBands[g]) staffBands[g] = { top, bottom };
@@ -87,8 +89,9 @@
     for (const it of items) if (it.color) colours.set(`${it.mi}:${Math.round(it.q * 96)}:${it.g}:${it.verse || 1}`, it.color);
     if (!colours.size) return;
     osmd.GraphicSheet.MeasureList.forEach((staves, mi) => {
-      staves.forEach((gm, g) => {
+      staves.forEach((gm, gv) => {
         if (!gm) return;
+        const g = gmap ? gmap[gv] : gv;
         for (const se of gm.staffEntries) {
           const q = se.relInMeasureTimestamp.RealValue * 4;
           for (const gle of se.LyricsEntries || []) {
@@ -179,6 +182,9 @@
       measures = songIn.measures || [];
       song = songIn;
       if (!song.xml || !window.opensheetmusicdisplay) return false;
+      // the parts turned off are left out (P.sheetView, app.js): { xml, staves: the staves kept }
+      const view = P.sheetView ? P.sheetView(song) : null;
+      gmap = view ? view.staves : null;
       osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay(el, {
         autoResize: false,
         backend: 'svg',
@@ -194,7 +200,7 @@
         disableCursor: true,
         autoGenerateMultipleRestMeasuresFromRestMeasures: false,
       });
-      await osmd.load(song.xml);
+      await osmd.load(view ? view.xml : song.xml);
       osmd.zoom = 0.75;
       // OSMD starts a second row once the line passes 32767 px (a canvas limit); the SVG has no such
       // limit, and the strip needs one row, so long pieces stay on one line

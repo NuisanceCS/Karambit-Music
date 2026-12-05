@@ -13,15 +13,15 @@
     classic: { name: 'Classic', s: {} },
     neon: {
       name: 'Neon',
-      s: { right: '#22e3ff', left: '#ff3fd2', bg: 'gradient', bg1: '#07021a', bg2: '#170b33', shape: 'pill', outline: false, noteGlow: 75, keyGlow: 170, sparks: 40, lanes: false, bars: false, keyShade: 55, vignette: true },
+      s: { right: '#22e3ff', left: '#ff3fd2', melody: '#c4ff4d', bg: 'gradient', bg1: '#07021a', bg2: '#170b33', shape: 'pill', outline: false, noteGlow: 75, keyGlow: 170, sparks: 40, lanes: false, bars: false, keyShade: 55, vignette: true },
     },
     ember: {
       name: 'Ember',
-      s: { right: '#ffb347', left: '#ff5a3c', bg: 'gradient', bg1: '#0d0604', bg2: '#2b0f07', shaded: true, outline: false, noteGlow: 40, keyGlow: 140, sparks: 85, lanes: false, keyShade: 55, vignette: true },
+      s: { right: '#ffb347', left: '#ff5a3c', melody: '#ffe9a8', bg: 'gradient', bg1: '#0d0604', bg2: '#2b0f07', shaded: true, outline: false, noteGlow: 40, keyGlow: 140, sparks: 85, lanes: false, keyShade: 55, vignette: true },
     },
     sea: {
       name: 'Deep sea',
-      s: { right: '#4fe3c1', left: '#5b8cff', bg: 'gradient', bg1: '#03111a', bg2: '#0a3040', shaded: true, outline: false, noteGlow: 30, keyGlow: 120, sparks: 15, bars: false, vignette: true },
+      s: { right: '#4fe3c1', left: '#5b8cff', melody: '#e0a8ff', bg: 'gradient', bg1: '#03111a', bg2: '#0a3040', shaded: true, outline: false, noteGlow: 30, keyGlow: 120, sparks: 15, bars: false, vignette: true },
     },
     spectrum: {
       name: 'Spectrum',
@@ -29,7 +29,7 @@
     },
     paper: {
       name: 'Paper',
-      s: { right: '#2f6fd6', left: '#e0702a', bg: 'solid', bg1: '#f3efe6', shape: 'square', keyGlow: 60 },
+      s: { right: '#2f6fd6', left: '#e0702a', melody: '#8a4fd1', bg: 'solid', bg1: '#f3efe6', shape: 'square', keyGlow: 60 },
     },
     ivory: {
       name: 'Ivory',
@@ -46,6 +46,7 @@
     delete saved.keys;
     style = Object.assign(presetStyle('classic'), { preset: 'classic' }, saved, { image: null });
     if (style.preset !== 'custom' && !PRESETS[style.preset]) style.preset = 'classic';
+    if (!saved.melody && PRESETS[style.preset]) style.melody = presetStyle(style.preset).melody; // (saved before there was one)
   }
   const saveStyle = () => {
     const { image, ...plain } = style;
@@ -72,7 +73,7 @@
 
   // ---------------------------------------------------------------- style controls
   const SEGS = [['vsColorMode', 'colorMode'], ['vsBg', 'bg'], ['vsShape', 'shape']];
-  const COLS = [['vsRight', 'right'], ['vsLeft', 'left'], ['vsSingle', 'single'], ['vsBg1', 'bg1'], ['vsBg2', 'bg2']];
+  const COLS = [['vsRight', 'right'], ['vsLeft', 'left'], ['vsMelody', 'melody'], ['vsSingle', 'single'], ['vsBg1', 'bg1'], ['vsBg2', 'bg2']];
   const SLIDERS = [['vsNoteGlow', 'noteGlow'], ['vsKeyGlow', 'keyGlow'], ['vsSparks', 'sparks'], ['vsKeyShade', 'keyShade'], ['vsDim', 'dim']];
   const CHECKS = [['vsShaded', 'shaded'], ['vsOutline', 'outline'], ['vsLanes', 'lanes'], ['vsBars', 'bars'], ['vsVignette', 'vignette']];
 
@@ -90,6 +91,8 @@
       const want = [...el.classList].filter((c) => c.startsWith('vs-if-')).map((c) => c.slice(6));
       el.hidden = !want.some((w) => w === style.colorMode || w === style.bg);
     }
+    const mel = !!(P.state.song && P.state.song.melodies && P.state.instrument === 'piano');
+    for (const el of $('vsColorSec').querySelectorAll('.vs-mel')) if (!mel) el.hidden = true;
     $('vsBg1Lbl').textContent = style.bg === 'gradient' ? 'Top' : 'Colour';
     $('vsPicName').textContent = style.picName ? style.picName : 'None yet';
     renderPresets();

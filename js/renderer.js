@@ -11,7 +11,7 @@
   // The look of the falling notes. The app's own screen always uses CLASSIC; a video can pick its own
   // (video-studio.js). CLASSIC draws exactly what the app always drew.
   const CLASSIC = {
-    colorMode: 'hand', right: '#4f9dff', left: '#ff9a4d', single: '#4f9dff',
+    colorMode: 'hand', right: '#4f9dff', left: '#ff9a4d', melody: '#b98cff', single: '#4f9dff',
     bg: 'solid', bg1: '#12141b', bg2: '#12141b', dim: 55, image: null,
     shape: 'rounded', shaded: false, outline: true, noteGlow: 0,
     keyGlow: 100, sparks: 0, lanes: true, bars: true, keyShade: 0, vignette: false,
@@ -48,7 +48,13 @@
     return { white: mix('#f4f4f1', '#2a2e39', f), black: mix('#1a1c22', '#0b0c10', f), gap: mix('#12141b', '#050608', f) };
   }
   let kc = keyColors(0);
-  const colorOf = (midi, hand) => (sty.colorMode === 'rainbow' ? RAINBOW[midi] : sty.colorMode === 'single' ? sty.single : hand === 'L' ? sty.left : sty.right);
+  const colorOf = (midi, hand) => (sty.colorMode === 'rainbow' ? RAINBOW[midi] : sty.colorMode === 'single' ? sty.single : hand === 'L' ? sty.left : P.isMelody(hand) ? melodyColor(hand) : sty.right);
+  // a song's other instruments: the first in the look's melody colour, the rest in colours of their own
+  const MORE = ['#3fd9a0', '#ffd24d', '#ff6f91', '#7fd4ff', '#c8e65a', '#ff9de2'];
+  function melodyColor(hand) {
+    const k = hand === 'M' ? 0 : parseInt(hand.slice(1), 10) - 1;
+    return k ? MORE[(k - 1) % MORE.length] : sty.melody || '#b98cff';
+  }
   const accentOf = () => (sty.colorMode === 'single' ? sty.single : sty.colorMode === 'rainbow' ? '#ffffff' : sty.right);
   function useStyle(o) {
     sty = o ? Object.assign({}, CLASSIC, o) : CLASSIC;
@@ -313,6 +319,7 @@
     },
     get geometry() { return geo; },
     get visibleSeconds() { return visibleFor(P.state); },
+    partColor: (hand) => colorOf(60, hand), // (the colour of a part, for its button)
     visibleFor,
     // Draw one frame into another 2D context (used for video export). o: { width, height, scale, textScale, lyrics, style }
     drawTo(c2d, S, nowMs, o) {
@@ -400,10 +407,12 @@
             const x = k.x + inset, w = k.w - inset * 2;
             const active = S.isActive(n);
             const isTarget = step && step.notes.includes(n) && !n.hit;
-            const col = active ? pal(colorOf(n.midi, n.hand)) : null;
-            ctx.globalAlpha = active && (n.hit || n.state === 'missed') ? 0.45 : 1;
+            // (the melody, while Karambit plays it for you: in its own colour, a little see-through)
+            const mel = !active && P.isMelody(n.hand);
+            const col = active || mel ? pal(colorOf(n.midi, n.hand)) : null;
+            ctx.globalAlpha = active && (n.hit || n.state === 'missed') ? 0.45 : mel ? 0.62 : 1;
             roundRect(x, yb - h, w, h, sty.shape === 'square' ? Math.min(1.5 * ui, w / 3) : sty.shape === 'pill' ? w / 2 : Math.min(5 * ui, w / 3));
-            if (!active) ctx.fillStyle = COLORS.other;
+            if (!active && !mel) ctx.fillStyle = COLORS.other;
             else if (sty.shaded) { // darker at the top, brightest at the edge that meets the keys
               const gr = ctx.createLinearGradient(0, yb - h, 0, yb);
               gr.addColorStop(0, mix(col.base, '#000000', 0.3));

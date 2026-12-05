@@ -8,6 +8,11 @@
   const SHARP_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   P.noteName = (midi) => SHARP_NAMES[midi % 12] + (Math.floor(midi / 12) - 1);
   P.isBlack = (midi) => [1, 3, 6, 8, 10].includes(midi % 12);
+  // A song's parts besides the piano's two hands (a singer's melody, a violin...): hands 'M', 'M2', 'M3'...
+  P.melodyId = (k) => (k ? 'M' + (k + 1) : 'M');
+  P.isMelody = (hand) => typeof hand === 'string' && hand[0] === 'M';
+  // General MIDI instrument families, for a track with no name
+  const GM_FAMILY = ['Piano', 'Chromatic percussion', 'Organ', 'Guitar', 'Bass', 'Strings', 'Ensemble', 'Brass', 'Reed', 'Pipe', 'Synth lead', 'Synth pad', 'Synth effects', 'Ethnic', 'Percussion', 'Sound effects'];
 
   // ---------------------------------------------------------------- MIDI
 
@@ -89,7 +94,10 @@
           else if (type === 0x01 && l) textEvents.push({ tick, bytes: u8.slice(pos, pos + l), track: t });
           else if (type === 0x02 && !copyright) copyright = new TextDecoder('latin1').decode(u8.subarray(pos, pos + l)).trim();
           else if ((type === 0x03 || type === 0x04) && !track.name) {
-            track.name = new TextDecoder('latin1').decode(u8.subarray(pos, pos + l)).replace(/[\x00-\x1f]/g, '').trim();
+            // (names are usually UTF-8, "Piano à queue"; older files Latin-1)
+            let nm;
+            try { nm = new TextDecoder('utf-8', { fatal: true }).decode(u8.subarray(pos, pos + l)); } catch (e) { nm = new TextDecoder('latin1').decode(u8.subarray(pos, pos + l)); }
+            track.name = nm.replace(/[\x00-\x1f]/g, '').trim();
           }
           pos += l;
           continue;
@@ -149,10 +157,25 @@
     const notes = [];
     const raw = []; // the same notes in ticks, for writing sheet music
     const avg = (g) => g.notes.reduce((s, n) => s + n.midi, 0) / g.notes.length;
-    groups.forEach((g, i) => {
+    // A piano piece with other instruments (a singer's melody on a sax, a violin...): the piano's tracks are
+    // the two hands, and each other instrument is a part of its own (hands 'M', 'M2', 'M3'...: see P.isMelody),
+    // played for you in a colour of its own unless you turn it on
+    for (const g of groups) {
+      g.program = chProgram[g.notes[0].ch] || 0;
+      g.keys = g.program <= 7 || /piano|pno|klavier|keys|keyboard|flügel/i.test(g.name);
+    }
+    const keyGroups = groups.filter((g) => g.keys);
+    const melodyGroups = keyGroups.length && keyGroups.length < groups.length ? groups.filter((g) => !g.keys) : [];
+    const handGroups = melodyGroups.length ? keyGroups : groups;
+    const melodies = melodyGroups.map((g, k) => ({ id: P.melodyId(k), name: g.name || GM_FAMILY[g.program >> 3] || 'Melody', program: g.program }));
+    // (two parts with the same name: numbered)
+    for (const m of melodies) { const same = melodies.filter((x) => x.name === m.name); if (same.length > 1) m.name += ' ' + (same.indexOf(m) + 1); }
+    groups.forEach((g) => {
       const nm = g.name.toLowerCase();
+      const i = handGroups.indexOf(g);
       let hand;
-      if (groups.length === 1) hand = null; // split by pitch below
+      if (i < 0) hand = melodies[melodyGroups.indexOf(g)].id;
+      else if (handGroups.length === 1) hand = null; // split by pitch below
       else if (/left|\blh\b|bass|links|gauche/.test(nm)) hand = 'L';
       else if (/right|\brh\b|treble|melody|rechts|droite/.test(nm)) hand = 'R';
       else if (i === 0) hand = 'R';
@@ -203,7 +226,7 @@
     // MIDI has no score of its own, so write one from the notes (see midi2xml.js). The lyrics go into
     // it too: the file's, or the ones edited in Karambit (opts.lyricEdits).
     const syllables = midiLyrics(lyricEvents, textEvents, toSec);
-    const convert = (items) => P.midiToScore({ tpq, notes: raw, timeSigs, keySigs, toSec, lyrics: syllables, lyricItems: items });
+    const convert = (items) => P.midiToScore({ tpq, notes: raw, timeSigs, keySigs, toSec, lyrics: syllables, lyricItems: items, melodies });
     let sheet = null;
     try {
       if (P.midiToScore) sheet = convert(opts.lyricEdits || null);
@@ -211,6 +234,7 @@
       console.warn('Could not write sheet music for this MIDI file:', e);
     }
     const song = { title: (tracks[0] && tracks[0].name) || '', notes, bars, info, tempoMap };
+    if (melodies.length) song.melodies = melodies;
     // the sustain pedal, where the file has it: held while any channel holds it
     if (pedalEvs.length) {
       pedalEvs.sort((a, b) => a.tick - b.tick);
@@ -228,7 +252,13 @@
     if (all.length && all.filter((x) => x.gtr || x.named).length >= all.length * 0.6) song.guitar = { tuning: null, tab: false };
     if (!sheet) return Object.assign(song, lyricsOut(syllables));
     Object.assign(song, { xml: sheet.xml, measures: sheet.measures, autoSheet: true });
-    song.staffMap = sheet.staffCount === 2 ? [{ part: 0, staff: 1 }, { part: 0, staff: 2 }] : [{ part: 0, staff: 1 }];
+    // (each other instrument is written as a part of its own above the piano, in the order drawn)
+    const pp = sheet.melodies || 0;
+    song.staffMap = melodies.slice(0, pp).map((m, k) => ({ part: k, staff: 1 }))
+      .concat(sheet.staffCount === 2 ? [{ part: pp, staff: 1 }, { part: pp, staff: 2 }] : [{ part: pp, staff: 1 }]);
+    // which staves each part (hand) is written on, so a part turned off can be left out of the sheet
+    song.handStaves = { R: [pp], L: [sheet.staffCount === 2 ? pp + 1 : pp] };
+    melodies.slice(0, pp).forEach((m, k) => (song.handStaves[m.id] = [k]));
     song.applyLyrics = (items) => {
       const sh = convert(items);
       song.xml = sh.xml;
@@ -652,10 +682,17 @@
     }
     if (!notesQ.length) throw new Error('No notes found in this score.');
 
-    // Single-staff parts in a multi-part score: higher parts go to the right hand.
+    // Single-staff parts in a multi-part score: higher parts go to the right hand. Beside a piano (a part on
+    // two staves) each is a part of its own instead: a singer's line, a violin... (played for you)
+    const pianoPart = parts.some((p) => p.staves >= 2) && !parts.some((p) => p.tuning);
+    const melodyOf = new Map(); // part index -> melody
+    if (pianoPart) parts.forEach((p, pi) => {
+      if (p.staves < 2 && notesQ.some((x) => x.part === pi)) melodyOf.set(pi, { id: P.melodyId(melodyOf.size), name: p.name || 'Melody' });
+    });
     const partAvg = {};
     for (const nq of notesQ) {
       if (nq.hand) continue;
+      if (melodyOf.has(nq.part)) { nq.hand = melodyOf.get(nq.part).id; continue; }
       if (!(nq.part in partAvg)) {
         const ps = notesQ.filter((x) => x.part === nq.part);
         partAvg[nq.part] = ps.reduce((s, x) => s + x.midi, 0) / ps.length;
@@ -689,6 +726,7 @@
     const measures = placed.map((p) => ({ index: p.mi, start: toSec(p.q), end: toSec(p.q + p.len), lenQ: p.len }));
     const tempoMap = temposQ.length ? segs.map((sg) => ({ t: sg.sec, bpm: sg.bpm })) : [];
     const song = { title: title.trim(), notes, bars: barsQ.map(toSec), measures, xml: text, info: xmlInfo(doc, partEls, temposQ, notes), tempoMap };
+    if (melodyOf.size) song.melodies = [...melodyOf.values()];
     if (pedalsQ.length) {
       const spans = pedalSpans(pedalsQ.map((pd) => ({ t: toSec(pd.q), kind: pd.kind })), toSec(qPos));
       if (spans.length) song.pedal = spans;
@@ -703,6 +741,13 @@
     let base = 0;
     parts.forEach((p) => { p.base = base; base += p.staves; });
     song.staffMap = parts.flatMap((p, pi) => Array.from({ length: p.staves }, (_, k) => ({ part: pi, staff: k + 1 })));
+    // which staves each part (hand) is written on, so a part turned off can be left out of the sheet
+    song.handStaves = {};
+    song.staffMap.forEach((sm, g) => {
+      const p = parts[sm.part];
+      const h = melodyOf.has(sm.part) ? melodyOf.get(sm.part).id : p.staves >= 2 ? (sm.staff === 1 ? 'R' : 'L') : partAvg[sm.part] != null ? (partAvg[sm.part] >= 60 ? 'R' : 'L') : 'R';
+      (song.handStaves[h] = song.handStaves[h] || []).push(g);
+    });
     const headAt = (it) => {
       const m = parts[it.part] && parts[it.part].measures[it.mi];
       if (!m) return null;

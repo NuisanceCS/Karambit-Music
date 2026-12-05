@@ -7,6 +7,7 @@
   --muted: #9aa1b2;
   --right: #4f9dff;
   --left: #ff9a4d;
+  --melody: #b98cff;
   --good: #3ddc84;
   --bad: #ff5c5c;
   --radius: 8px;
@@ -101,6 +102,7 @@ body.home .tb-practice, body.home #progress, body.home #videoBtn { display: none
 .seg .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 .seg .dot.r { background: var(--right); }
 .seg .dot.l { background: var(--left); }
+.seg .dot.m { background: var(--melody); }
 
 .speed { display: inline-flex; align-items: center; gap: 9px; height: 34px; padding: 0 11px; background: #0e1016; border: 1px solid #272b37; border-radius: 9px; font-size: 13px; color: var(--muted); cursor: default; }
 .speed input[type=range] { -webkit-appearance: none; appearance: none; width: 92px; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--right) var(--fill, 60%), #2f3442 var(--fill, 60%)); outline: none; cursor: pointer; }

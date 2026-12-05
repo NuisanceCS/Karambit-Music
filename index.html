@@ -168,11 +168,7 @@
   </div>
     <span class="tb-sep"></span>
     <div class="tb-group tb-inst">
-    <div id="handsSeg" class="seg hands" role="radiogroup" aria-label="Hands">
-    <button data-v="both" class="on" role="radio" title="Practise both hands">Both</button>
-    <button data-v="R" role="radio" title="Practise the right hand (blue)"><i class="dot r"></i>Right</button>
-    <button data-v="L" role="radio" title="Practise the left hand (orange)"><i class="dot l"></i>Left</button>
-  </div>
+    <div id="handsSeg" class="seg hands parts" role="group" aria-label="Parts you play"></div>
     <button id="pedalBtn" class="tb-btn both-btn" aria-pressed="false" title="Sustain pedal: the notes Karambit plays ring on after the key comes up. Follows the song's pedal marks, or lifts at each change of chord">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3h8l1.5 13a2 2 0 0 1-2 2.2h-7a2 2 0 0 1-2-2.2z"/><path d="M5 21h14"/></svg>
       <span class="lbl">Pedal</span>
@@ -529,6 +525,7 @@
           <div id="vsColorMode" class="seg"><button data-v="hand">By hand</button><button data-v="rainbow">Rainbow</button><button data-v="single">One colour</button></div>
           <span class="vs-if-hand">Right hand</span><input class="vs-if-hand" type="color" id="vsRight">
           <span class="vs-if-hand">Left hand</span><input class="vs-if-hand" type="color" id="vsLeft">
+          <span class="vs-if-hand vs-mel">Melody</span><input class="vs-if-hand vs-mel" type="color" id="vsMelody">
           <span class="vs-if-single">Colour</span><input class="vs-if-single" type="color" id="vsSingle">
           <span>Background</span>
           <div id="vsBg" class="seg"><button data-v="solid">Colour</button><button data-v="gradient">Gradient</button><button data-v="picture">Picture</button></div>
