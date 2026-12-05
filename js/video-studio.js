@@ -562,8 +562,43 @@
     }
   }
 
+  // ---------------------------------------------------------------- pictures
+  // A still of the video, drawn full size with the settings on this page and saved as a PNG.
+  // thumb: the title card at 1440p (for a thumbnail); else the frame in the preview, at the video's resolution
+  async function picture(thumb) {
+    const S = P.state, o = opts();
+    if (!S.song || !pl || V().busy || shooting) return;
+    shooting = true;
+    pause();
+    $('vxThumb').disabled = $('vxShot').disabled = true;
+    try {
+      const cfg = { ...cfgNow(), style: { ...style } };
+      if (thumb) { cfg.intro = true; cfg.logo = o.logo; } // (the title card, even when the video starts without it)
+      const [W, H] = V().dims(thumb ? 1440 : o.res, o.format);
+      const plan = V().plan(S.song, S.tempo, cfg.intro);
+      const f = await V().makeFrames({ ...cfg, W, H, song: S.song, pl: plan, chordList: S.chords, logoSrc: V().logoSrc() });
+      const at = thumb ? (V().BLACK_IN + V().HOLD) / 2 + 0.3 : v; // (the title fully shown, before it fades)
+      f.reset();
+      for (let k = 15; k >= 1; k--) { const t = at - k / 30; if (t > 0) f.draw(t); } // (glows and sparks as they'd be)
+      const blob = await f.draw(at).convertToBlob({ type: 'image/png' });
+      const name = V().safeName(cfg.introText.title) + (thumb ? ' - thumbnail' : ' - ' + V().fmtTime(v).replace(':', '.')) + '.png';
+      V().download(blob, name);
+      P.app.showToast(`Saved <b>${esc(name)}</b> (${W}×${H}) to your Downloads folder.`, 6000);
+    } catch (e) {
+      console.error(e);
+      P.app.showToast("The picture couldn't be made: " + esc(e.message), 6000);
+    } finally {
+      shooting = false;
+      $('vxThumb').disabled = $('vxShot').disabled = false;
+      if (isOpen()) still(); // (drawing it moved the shared sparks and glows)
+    }
+  }
+  let shooting = false;
+
   function wire() {
     loadStyle();
+    $('vxThumb').onclick = () => picture(true);
+    $('vxShot').onclick = () => picture(false);
     seg('vxRes', 'res', Number);
     seg('vxFps', 'fps', Number);
     $('vxSheetPct').oninput = () => {

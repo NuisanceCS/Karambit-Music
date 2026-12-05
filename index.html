@@ -99,6 +99,46 @@
     </div>
     <span class="tb-sep"></span>
     <div class="tb-group tb-out">
+    <div id="exportBox" class="band-box export-box" hidden>
+      <button id="exportBtn" class="tb-btn" title="Save this song as a file: sheet music or tab as a PDF, MIDI, MusicXML, Guitar Pro, the words..." aria-haspopup="true" aria-expanded="false">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+        <span class="lbl">Export</span>
+      </button>
+      <div id="exportPop" class="input-pop export-pop" hidden>
+        <div class="ip-card" role="dialog" aria-label="Export">
+          <div><div class="ip-h">Export</div><div class="band-sub">Saved to your Downloads folder</div></div>
+          <div class="ex-sec">
+            <div class="ex-head"><span>Piano</span>
+              <span id="exHands" class="ex-hands" title="Which hands go in the piano's files">
+                <button data-h="R" aria-pressed="true"><i class="dot r"></i>Right hand</button>
+                <button data-h="L" aria-pressed="true"><i class="dot l"></i>Left hand</button>
+              </span></div>
+            <div class="ex-row">
+              <button data-job="pianoPdf" title="The sheet music as a PDF, ready to print"><span>PDF</span><small>sheet music</small></button>
+              <button data-job="pianoMidi" title="MIDI: the notes, for other apps, keyboards and music software"><span>MIDI</span><small>.mid</small></button>
+              <button id="exPianoXml" data-job="pianoXml"><span>MusicXML</span><small>MuseScore…</small></button>
+            </div>
+          </div>
+          <div class="ex-sec">
+            <div class="ex-head"><span>Guitar</span></div>
+            <div class="ex-row">
+              <button data-job="gtrPdf" title="The guitar tab as a PDF, ready to print"><span>PDF</span><small>tab</small></button>
+              <button id="exGtrGp" data-job="gtrGp" title="A Guitar Pro file (.gp): opens in Guitar Pro, TuxGuitar, MuseScore and Songsterr"><span>Guitar Pro</span><small>.gp</small></button>
+              <button data-job="gtrMidi" title="MIDI: the guitar's notes, for other apps"><span>MIDI</span><small>.mid</small></button>
+              <button id="exGtrText" data-job="gtrText" title="Plain text, the way tabs and chord sheets are shared online"><span>Text tab</span><small>.txt</small></button>
+            </div>
+          </div>
+          <div id="exWords" class="ex-sec">
+            <div class="ex-head"><span>Words</span></div>
+            <div class="ex-row">
+              <button data-job="lyrics" title="The lyrics as plain text"><span>Lyrics</span><small>.txt</small></button>
+              <button data-job="srt" title="Subtitles timed to the song (.srt): add them to a video, like on YouTube"><span>Subtitles</span><small>.srt</small></button>
+            </div>
+          </div>
+          <div id="exNote" class="band-sub"></div>
+        </div>
+      </div>
+    </div>
     <button id="videoBtn" class="tb-btn" title="Make a video of this song">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>
       <span class="lbl">Video</span>
@@ -453,6 +493,12 @@
     </button>
     <div class="vs-title"><h2>Make a video</h2><span id="vsSong"></span></div>
     <div class="vs-est"><small>Estimated file size</small><b id="vxSize"></b><small id="vxLen"></small></div>
+    <button id="vxThumb" class="vs-shot" title="Save the title card as a 1440p picture, for a YouTube thumbnail (uses the settings on the right)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h10M9 14h6"/></svg> Thumbnail
+    </button>
+    <button id="vxShot" class="vs-shot" title="Save the frame showing in the preview as a picture, at the video's resolution">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg> Screenshot
+    </button>
     <button id="vxGo" class="primary vs-go">Export video</button>
   </div>
   <div class="vs-body">
@@ -631,5 +677,6 @@
 <script src="js/mp4.js"></script>
 <script src="js/video.js"></script>
 <script src="js/video-studio.js"></script>
+<script src="js/export.js"></script>
 </body>
 </html>

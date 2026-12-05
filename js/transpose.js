@@ -53,7 +53,9 @@
     const semis = (setting && setting.semis) || 0;
     const f1 = setting && setting.fifths != null ? setting.fifths : defaultKey(key.fifths, semis);
     const d = f1 - key.fifths;
-    return { semis, f0: key.fifths, f1, d, minor: key.minor, shift: mod(7 * d, 12) === mod(semis, 12) };
+    // minor: the key named major or minor (a minor key and its relative major share a key signature)
+    const minor = setting && setting.minor != null ? !!setting.minor : key.minor;
+    return { semis, f0: key.fifths, f1, d, minor, modeSet: !!(setting && setting.minor != null), shift: mod(7 * d, 12) === mod(semis, 12) };
   }
   // A note's new spelling: its line-of-fifths place p and midi number moved by the plan, in local key kf
   function respell(pl, p, midi, kf, minor) {
@@ -65,10 +67,10 @@
   // ---------------------------------------------------------------- MusicXML
   function transposeXml(xml, pl) {
     let kf = pl.f1, minor = pl.minor;
-    // the key signatures written in the file move with the first one, which becomes the new key's
-    // (a MIDI file's sheet music can carry a signature that isn't the song's real key)
+    // moved, every key signature written in the file moves as far as the notes do; the first one written is the
+    // song's main key (a MIDI file's sheet music can carry a signature that isn't quite the song's real key)
     const first = /<fifths>\s*(-?\d+)\s*<\/fifths>/.exec(xml);
-    const kd = pl.f1 - (first ? +first[1] : pl.f0);
+    const kd = pl.d;
     return xml.replace(/<key\b[^>]*>[\s\S]*?<\/key>|<pitch>[\s\S]*?<\/pitch>|<harmony\b[^>]*>[\s\S]*?<\/harmony>|<accidental\b[^>]*\/>|<accidental\b[^>]*>[\s\S]*?<\/accidental>|<fret>\s*\d+\s*<\/fret>/g, (el) => {
       if (el.startsWith('<accidental')) return ''; // (the sheet music works out its own accidentals for the new notes)
       if (el.startsWith('<fret')) {
@@ -80,9 +82,14 @@
       if (el.startsWith('<key')) {
         const m = /<fifths>\s*(-?\d+)\s*<\/fifths>/.exec(el);
         if (!m) return el;
-        kf = norm(+m[1] + kd);
-        minor = /<mode>\s*minor/.test(el);
-        return el.replace(m[0], `<fifths>${kf}</fifths>`);
+        const old = +m[1], main = !first || old === +first[1]; // (the song's main key, as opposed to a key change in it)
+        // the main key takes the key chosen; the song's other keys move as far as the notes do (written
+        // differently but not moved, they stay as they were)
+        kf = main ? pl.f1 : pl.shift ? norm(old + kd) : old;
+        minor = main && pl.modeSet ? pl.minor : /<mode>\s*minor/.test(el);
+        let out = el.replace(m[0], `<fifths>${kf}</fifths>`);
+        if (main && pl.modeSet) out = /<mode>/.test(out) ? out.replace(/<mode>[^<]*<\/mode>/, `<mode>${minor ? 'minor' : 'major'}</mode>`) : out.replace(`<fifths>${kf}</fifths>`, `<fifths>${kf}</fifths><mode>${minor ? 'minor' : 'major'}</mode>`);
+        return out;
       }
       if (el.startsWith('<pitch')) {
         const step = (/<step>\s*([A-G])\s*<\/step>/.exec(el) || [])[1];
@@ -121,12 +128,12 @@
   // ---------------------------------------------------------------- the song
   // A copy of the song, moved by the setting (the song itself when there's nothing to do)
   function apply(song, setting) {
-    if (!setting || (!setting.semis && setting.fifths == null)) return song;
+    if (!setting || (!setting.semis && setting.fifths == null && setting.minor == null)) return song;
     const key = keyOf(song);
     const pl = plan(key, setting);
-    if (!pl.semis && pl.f1 === pl.f0) return song;
+    if (!pl.semis && pl.f1 === pl.f0 && pl.minor === key.minor) return song;
     const t = { ...song };
-    t.transpose = { semis: pl.semis, fifths: pl.f1, from: key, to: { fifths: pl.f1, minor: key.minor } };
+    t.transpose = { semis: pl.semis, fifths: pl.f1, minor: pl.minor, from: key, to: { fifths: pl.f1, minor: pl.minor } };
     t.original = song;
     if (song.notes) t.notes = song.notes.map((n) => {
       if (!pl.semis) return n;
@@ -140,7 +147,8 @@
       const name = transposeChordName(c.name, pl);
       return { ...c, name, chord: P.Guitar.parseChord(name) || c.chord };
     });
-    t.info = { ...(song.info || {}), keyFifths: pl.f1, keyMode: key.minor ? 'minor' : 'major', key: keyName(pl.f1, key.minor), keyChanges: (song.info || {}).keyChanges };
+    // keyChosen: the key is the one picked, so Karambit names it that (chord numbers count from it)
+    t.info = { ...(song.info || {}), keyFifths: pl.f1, keyMode: pl.minor ? 'minor' : 'major', key: keyName(pl.f1, pl.minor), keyChosen: true, keyChanges: (song.info || {}).keyChanges };
     if (song.xml) t.xml = transposeXml(song.xml, pl);
     if (song.applyLyrics) {
       // the words are edited on the original, then its new sheet music is moved again
@@ -157,7 +165,7 @@
   function describe(song, setting) {
     const key = keyOf(song);
     const pl = plan(key, setting);
-    return { from: key, f1: pl.f1, semis: pl.semis, shift: pl.shift, name: keyName(pl.f1, key.minor), fromName: keyName(key.fifths, key.minor) };
+    return { from: key, f1: pl.f1, minor: pl.minor, semis: pl.semis, shift: pl.shift, name: keyName(pl.f1, pl.minor), fromName: keyName(key.fifths, key.minor) };
   }
 
   P.Transpose = { apply, describe, keyOf, keyName, sigText, defaultKey, transposeXml, transposeChordName, plan };

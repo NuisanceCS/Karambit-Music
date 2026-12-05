@@ -24,6 +24,11 @@
   let history = [];     // earlier versions of the lyrics, for Undo
   let atFile = false;   // lyrics were just reset to the file's
   let redrawTimer = 0, saveTimer = 0, dirty = false;
+  // Drawing the music again takes a moment on a long song (a second or so), and nothing can be typed meanwhile.
+  // So while words are being typed each one is shown on the music straight away (showPending), and the music is
+  // drawn again only once typing stops for a while, or the editor closes. (Undo and reset draw it soon.)
+  const IDLE = 6000;
+  let lastKeyAt = 0;
   let drag = null;
   let surf = null;      // where notes are picked: the sheet strip (strip) or the score page (P.ScorePage.lyrics)
   let stripDirty = false; // words changed on the score page: the strip is drawn again when the editor closes
@@ -194,6 +199,7 @@
     if (!text) {
       if (!old) return;
       items.splice(i, 1);
+      surf.showPending(sel, '   ', null); // (covers the word taken away until the music is drawn again)
     } else {
       if (old && old.text === text && !!old.joinNext === join && (old.color || null) === colour) return;
       const map = (song.staffMap || [])[sel.g] || {};
@@ -214,14 +220,14 @@
     if (history.length > 300) history.shift();
     atFile = !!fromFile;
     song.applyLyrics(items);
-    later();
+    later(!!fromFile);
   }
 
   function undo() {
     if (!history.length) { P.app.showToast('Nothing to undo.', 2500); return; }
     song.applyLyrics(history.pop());
     atFile = false;
-    later();
+    later(true);
     if (sel) {
       const it = song.lyricItems.find((x) => sameSpot(x, sel, sel.verse));
       $('lyrInput').value = it ? it.text + (it.joinNext ? '-' : '') : '';
@@ -242,10 +248,10 @@
   }
 
   // After a change: redraw the sheet once typing pauses, and save
-  function later() {
+  function later(soon) {
     dirty = true;
     clearTimeout(redrawTimer);
-    redrawTimer = setTimeout(redraw, 1100);
+    redrawTimer = setTimeout(() => whenQuiet(soon), soon ? 300 : IDLE);
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushSave, 500);
   }
@@ -253,6 +259,11 @@
     clearTimeout(saveTimer);
     if (!song || !libId) return;
     P.Library.saveLyrics(libId, atFile ? null : song.lyricItems).catch((e) => console.warn('Saving lyrics failed', e));
+  }
+  function whenQuiet(soon) {
+    const quiet = performance.now() - lastKeyAt;
+    if (!soon && quiet < IDLE) { redrawTimer = setTimeout(() => whenQuiet(false), IDLE - quiet); return; }
+    redraw();
   }
   async function redraw() {
     if (!dirty || !song || !surf) return;
@@ -381,9 +392,13 @@
     $('lyrUndo').onclick = () => undo();
     $('lyrReset').onclick = () => resetToFile();
 
+    // closing Karambit: the word in the box, and anything not saved yet, saved now
+    window.addEventListener('beforeunload', () => { if (open) commit(); flushSave(); });
+
     const input = $('lyrInput');
     input.addEventListener('keydown', (e) => {
       e.stopPropagation(); // letters typed here mustn't play notes or trigger shortcuts
+      lastKeyAt = performance.now();
       const atEnd = input.selectionStart === input.value.length && input.selectionEnd === input.value.length;
       if (e.key === ' ' && !e.ctrlKey) { e.preventDefault(); step(1); }
       else if (e.key === ' ' && e.ctrlKey) { e.preventDefault(); input.setRangeText(' ', input.selectionStart, input.selectionEnd, 'end'); }

@@ -77,19 +77,29 @@
   // ------------------------------------------------------------ the key: a song moved up or down, or written with another key signature
   // Saved per song ({ semis, fifths }: see transpose.js); every part of a Guitar Pro file moves together
   const TRANSPOSE = 'keyfall.transpose';
-  const transposeSetting = () => readJSON(TRANSPOSE, {})[S.songKey] || null;
+  // (a library song keeps it in its library entry, with a copy in the settings; other songs in the settings)
+  const transposeSetting = () => {
+    const own = S.origSong && S.origSong.keySetting;
+    return own !== undefined && own !== null ? own : readJSON(TRANSPOSE, {})[S.songKey] || null;
+  };
   function transposed(song) {
     try { return P.Transpose.apply(song, transposeSetting()); } catch (err) { console.error(err); return song; }
   }
   function setTranspose(setting) {
     if (!S.origSong) return;
     const all = readJSON(TRANSPOSE, {});
+    const orig = P.Transpose.keyOf(S.origSong);
     const semis = Math.max(-12, Math.min(12, (setting && setting.semis) || 0));
     let fifths = setting && setting.fifths != null ? setting.fifths : null;
-    if (fifths != null && fifths === P.Transpose.defaultKey(P.Transpose.keyOf(S.origSong).fifths, semis)) fifths = null; // (the usual one)
-    if (semis || fifths != null) all[S.songKey] = { semis, fifths };
+    let minor = setting && setting.minor != null ? !!setting.minor : null;
+    if (fifths != null && fifths === P.Transpose.defaultKey(orig.fifths, semis)) fifths = null; // (the usual one)
+    if (minor === orig.minor) minor = null;
+    const value = semis || fifths != null || minor != null ? { semis, fifths, minor } : null;
+    if (value) all[S.songKey] = value;
     else delete all[S.songKey];
     localStorage.setItem(TRANSPOSE, JSON.stringify(all));
+    S.origSong.keySetting = value;
+    if (/^lib:/.test(S.songKey)) P.Library.saveKey(S.songKey.slice(4), value).catch((e) => console.warn('Saving the key failed', e));
     const prev = S.baseSong, wasPlaying = S.playing;
     S.baseSong = transposed(S.origSong);
     try { setupSong(true); } catch (err) { S.baseSong = prev; setupSong(true); showToast(esc(err.message), 6000); }
@@ -101,49 +111,61 @@
     renderKeyPanel();
   }
   const semisText = (n) => (n === 12 ? 'an octave' : n + (n === 1 ? ' semitone' : ' semitones'));
+  let keyKeepNotes = false; // the Key panel's "only rewrite the key signature" box
   function renderKeyPanel() {
     const btn = $('keyBtn'), box = $('keyPanel');
     btn.hidden = !S.origSong;
     if (!S.origSong) { box.hidden = true; return; }
-    const T = P.Transpose, set = transposeSetting() || { semis: 0, fifths: null };
-    const d = T.describe(S.origSong, set), moved = !!(set.semis || set.fifths != null);
+    const T = P.Transpose, set = transposeSetting() || { semis: 0, fifths: null, minor: null };
+    if (set.minor === undefined) set.minor = null;
+    const d = T.describe(S.origSong, set), moved = !!(set.semis || set.fifths != null || set.minor != null);
     $('keyLbl').textContent = 'Key: ' + d.name.replace(' major', '').replace(' minor', 'm');
     btn.classList.toggle('on', moved);
-    btn.title = (moved ? `In ${d.name} (written in ${d.fromName})` : `In ${d.name}`) + '. Click to move the song to another key, or write it with another key signature';
+    btn.title = (moved ? `Now in ${d.name} (written in ${d.fromName})` : `In ${d.name}`) + '. Click to play the song in another key';
     if (box.hidden) return;
-    const minor = d.from.minor, f0 = d.from.fifths;
-    const moveOpts = [];
-    for (let s = 12; s >= -12; s--) {
-      const f = s === set.semis ? d.f1 : T.defaultKey(f0, s);
-      moveOpts.push(`<option value="${s}">${s === 0 ? 'Where it was written' : (s > 0 ? 'Up ' : 'Down ') + semisText(Math.abs(s))}: ${T.keyName(f, minor)}</option>`);
-    }
-    const fits = [], other = [];
+    const f0 = d.from.fifths;
+    if (set.fifths != null && !set.semis) keyKeepNotes = !d.shift || keyKeepNotes; // (a song saved with only its signature changed)
+    // the keys to pick: picking one moves the song into it (the nearest way, up or down), unless the box is ticked
+    const opt = (f, mi) => `<option value="${f}:${mi ? 1 : 0}">${T.keyName(f, mi)} (${T.sigText(f)})</option>`;
+    const majors = [], minors = [];
     for (let f = 7; f >= -7; f--) {
-      const o = `<option value="${f}">${T.keyName(f, minor)} (${T.sigText(f)})</option>`;
-      if ((((7 * (f - f0) - set.semis) % 12) + 12) % 12 === 0) fits.push(o); else other.push(o);
+      if (!(f === f0 && !d.from.minor)) majors.push(opt(f, false));
+      if (!(f === f0 && d.from.minor)) minors.push(opt(f, true));
     }
+    const sh = set.semis;
     const gtr = S.instrument === 'guitar';
     box.innerHTML = `<div class="kp-head"><h3>Key</h3><button id="kpClose">Done</button></div>
-      <p class="hint">Written in <b>${d.fromName}</b>${moved ? `, now in <b>${d.name}</b>` : ''}.</p>
-      <div class="kp-label">Move the music</div>
-      <div class="kp-row"><button id="kpDown" title="Down a semitone" ${set.semis <= -12 ? 'disabled' : ''}>−</button>
-        <select id="kpMove" class="part-sel" aria-label="Move the music">${moveOpts.join('')}</select>
-        <button id="kpUp" title="Up a semitone" ${set.semis >= 12 ? 'disabled' : ''}>+</button></div>
-      <div class="kp-label">Key signature</div>
-      <div class="kp-row"><select id="kpSig" class="part-sel" aria-label="Key signature">
-        <optgroup label="Fits the notes">${fits.join('')}</optgroup>
-        <optgroup label="The same notes, written in another key">${other.join('')}</optgroup></select></div>
-      <p class="hint">${!d.shift
-        ? `The notes stay as they sound, written with ${T.keyName(d.f1, minor)}'s key signature: notes outside it get sharps, flats or naturals.`
-        : set.semis ? `Every note moves ${set.semis > 0 ? 'up' : 'down'} ${semisText(Math.abs(set.semis))}: the falling notes, the sheet music and the sound${gtr ? ', with the notes found new frets on the neck' : ''}.`
-        : 'Pick a key to move the song into, or another key signature to write the same notes with.'}</p>
+      <p class="hint">Written in <b>${d.fromName}</b>${moved ? `, now ${d.shift && sh ? 'played' : 'written'} in <b>${d.name}</b>` : ''}.</p>
+      <div class="kp-label">Key</div>
+      <div class="kp-row"><select id="kpSig" class="part-sel" aria-label="Key">
+        <option value="orig">Original: ${d.fromName} (${T.sigText(f0)})</option>
+        <optgroup label="Major keys">${majors.join('')}</optgroup>
+        <optgroup label="Minor keys">${minors.join('')}</optgroup></select></div>
+      <div class="kp-label">Higher or lower</div>
+      <div class="kp-row kp-step"><button id="kpDown" title="Down a semitone" ${sh <= -12 ? 'disabled' : ''}>−</button>
+        <span>${sh ? `${sh > 0 ? 'Up' : 'Down'} ${semisText(Math.abs(sh))}` : 'Where it was written'}</span>
+        <button id="kpUp" title="Up a semitone" ${sh >= 12 ? 'disabled' : ''}>+</button></div>
+      <label class="kp-keep"><input type="checkbox" id="kpKeep" ${keyKeepNotes ? 'checked' : ''}> Only rewrite the key signature (the notes stay where they are)</label>
+      <p class="hint">${!d.shift || (!sh && set.minor != null)
+        ? `The notes sound just as written; only the sheet music and the key's name changed. Untick the box and pick a key to play it there.`
+        : sh ? `Every note moves ${sh > 0 ? 'up' : 'down'} ${semisText(Math.abs(sh))}: the falling notes, the sound and the sheet music${gtr ? ', with the notes found new frets on the neck' : ''}.`
+        : 'Pick a key and the whole song moves into it: the falling notes, the sound and the sheet music.'}</p>
       <button id="kpReset" ${moved ? '' : 'disabled'}>Back to the original key</button>`;
-    $('kpMove').value = String(set.semis);
-    $('kpSig').value = String(d.f1);
-    $('kpMove').onchange = () => setTranspose({ semis: +$('kpMove').value, fifths: null });
-    $('kpDown').onclick = () => setTranspose({ semis: set.semis - 1, fifths: null });
-    $('kpUp').onclick = () => setTranspose({ semis: set.semis + 1, fifths: null });
-    $('kpSig').onchange = () => setTranspose({ semis: set.semis, fifths: +$('kpSig').value });
+    $('kpSig').value = !moved ? 'orig' : `${d.f1}:${d.minor ? 1 : 0}`;
+    if ($('kpSig').selectedIndex < 0) $('kpSig').value = 'orig';
+    $('kpDown').onclick = () => setTranspose({ semis: sh - 1, fifths: null, minor: set.minor });
+    $('kpUp').onclick = () => setTranspose({ semis: sh + 1, fifths: null, minor: set.minor });
+    $('kpKeep').onchange = () => { keyKeepNotes = $('kpKeep').checked; };
+    $('kpSig').onchange = () => {
+      const v = $('kpSig').value;
+      if (v === 'orig') return setTranspose(null);
+      const [f, mi] = v.split(':').map(Number);
+      if (keyKeepNotes) return setTranspose({ semis: 0, fifths: f, minor: !!mi });
+      // moved: the nearest way to the key's signature (up to 6 semitones up, or 5 down)
+      let semis = (((7 * (f - f0)) % 12) + 12) % 12;
+      if (semis > 6) semis -= 12;
+      setTranspose({ semis, fifths: f, minor: !!mi });
+    };
     $('kpReset').onclick = () => setTranspose(null);
     $('kpClose').onclick = () => { box.hidden = true; };
   }

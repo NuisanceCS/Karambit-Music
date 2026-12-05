@@ -29,6 +29,20 @@
     });
   }
 
+  // Change one saved song in a single step (read and written in the same transaction), so two saves at once
+  // (the words, the key, when it was last played) can't write over each other with an old copy
+  async function update(id, change) {
+    const d = await db();
+    return new Promise((resolve, reject) => {
+      const t = d.transaction(STORE, 'readwrite');
+      const store = t.objectStore(STORE);
+      const g = store.get(id);
+      g.onsuccess = () => { if (g.result) { change(g.result); store.put(g.result); } };
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error);
+    });
+  }
+
   // Works out what a file is from its first bytes and returns a song, or throws.
   // opts.lyricEdits: lyrics edited in Karambit, used in place of the file's
   // opts.name: the file's name. Plain text that isn't MusicXML is read as a chord sheet.
@@ -59,7 +73,7 @@
         if (e.fileTitle) continue;
         e.title = e.fileName.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim() || e.title;
         e.fileTitle = true;
-        await tx('readwrite', (s) => s.put(e));
+        await update(e.id, (x) => { x.title = e.title; x.fileTitle = true; });
       }
       return all.map(({ data, ...meta }) => meta).sort((a, b) => (b.lastPlayed || b.added) - (a.lastPlayed || a.added));
     },
@@ -99,20 +113,22 @@
         ({ song } = await parseBuffer(entry.data, { name: entry.fileName, track: entry.gpTrack }));
       }
       entry.lastPlayed = Date.now();
-      await tx('readwrite', (s) => s.put(entry));
+      await update(id, (e) => { e.lastPlayed = entry.lastPlayed; });
+      song.keySetting = entry.transpose || null; // (the key it was moved to in Karambit)
       return { entry, song };
     },
 
     // Save lyrics edited in Karambit with the song (null puts the file's lyrics back)
     async saveLyrics(id, items) {
-      const entry = await tx('readonly', (s) => s.get(id));
-      if (!entry) return;
-      if (items) entry.lyricEdits = items.map((it) => ({
+      const edits = items ? items.map((it) => ({
         mi: it.mi, q: it.q, g: it.g, part: it.part, staff: it.staff, verse: it.verse || 1,
         text: it.text, joinNext: !!it.joinNext, color: it.color || null, brk: !!it.brk,
-      }));
-      else delete entry.lyricEdits;
-      await tx('readwrite', (s) => s.put(entry));
+      })) : null;
+      await update(id, (entry) => { if (edits) entry.lyricEdits = edits; else delete entry.lyricEdits; });
+    },
+    // Save the key a song was moved to ({ semis, fifths }; null: the key it was written in)
+    async saveKey(id, setting) {
+      await update(id, (entry) => { if (setting) entry.transpose = { semis: setting.semis, fifths: setting.fifths, minor: setting.minor == null ? null : !!setting.minor }; else delete entry.transpose; });
     },
 
     // The song parsed from its file alone, ignoring edits
@@ -124,33 +140,21 @@
 
     // Which part of a Guitar Pro file the song plays
     async setTrack(id, track) {
-      const entry = await tx('readonly', (s) => s.get(id));
-      if (!entry) return;
-      entry.gpTrack = track;
-      await tx('readwrite', (s) => s.put(entry));
+      await update(id, (entry) => { entry.gpTrack = track; });
     },
 
     async rename(id, title) {
-      const entry = await tx('readonly', (s) => s.get(id));
-      if (!entry) return;
-      entry.title = title;
-      await tx('readwrite', (s) => s.put(entry));
+      await update(id, (entry) => { entry.title = title; });
     },
 
     // Put a song in a folder (by name), or take it out of its folder (null)
     async setFolder(id, folder) {
-      const entry = await tx('readonly', (s) => s.get(id));
-      if (!entry) return;
-      if (folder) entry.folder = folder; else delete entry.folder;
-      await tx('readwrite', (s) => s.put(entry));
+      await update(id, (entry) => { if (folder) entry.folder = folder; else delete entry.folder; });
     },
 
     // Show a song in the piano or the guitar library
     async setInstrument(id, instrument) {
-      const entry = await tx('readonly', (s) => s.get(id));
-      if (!entry) return;
-      entry.instrument = instrument;
-      await tx('readwrite', (s) => s.put(entry));
+      await update(id, (entry) => { entry.instrument = instrument; });
     },
 
     async remove(id) {

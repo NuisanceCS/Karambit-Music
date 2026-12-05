@@ -125,6 +125,8 @@
       if (!best || s > best.s) best = { pc, minor, s };
     }
     const info = song.info || {};
+    // a key picked in Karambit (the Key panel) is the key, whatever the notes suggest
+    if (info.keyChosen && info.keyFifths != null) return makeKey(Math.max(-7, Math.min(7, info.keyFifths)), info.keyMode === 'minor', false);
     if (info.keyFifths != null) {
       const f = Math.max(-7, Math.min(7, info.keyFifths));
       const majorPc = ((f * 7) % 12 + 12) % 12, minorPc = (majorPc + 9) % 12;

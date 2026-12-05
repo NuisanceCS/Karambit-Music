@@ -633,8 +633,9 @@
     return bits.join(' · ');
   }
   // Draw the print copy; resolves to { name, done() } (done() clears it away again)
-  async function preparePdf() {
-    const st = S(), src = sourceOf(st);
+  // over: { src, label } to print something else than what the page shows (one hand's music, from Export)
+  async function preparePdf(over) {
+    const st = S(), src = (over && over.src) || sourceOf(st);
     if (!st.song || !src) throw new Error('open a song with sheet music or tab first');
     const host = $('pdfHost'), box = $('pdfScore'), gtr = st.instrument === 'guitar';
     host.hidden = false;
@@ -659,7 +660,8 @@
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     } catch (err) { done(); throw err; }
     const part = (b) => (b.gp && b.gp.parts.length > 1 ? ' - ' + ((b.gp.parts.find((p) => p.index === b.gp.part) || {}).name || '') : '');
-    const name = ((st.baseSong.title || 'Song') + part(st.baseSong) + ' - ' + (gtr ? (src.kind === 'chords' ? 'chords' : 'guitar tab') : 'sheet music'))
+    if (over && over.label) $('pdfSub').textContent += ' · ' + over.label;
+    const name = ((st.baseSong.title || 'Song') + part(st.baseSong) + ' - ' + (gtr ? (src.kind === 'chords' ? 'chords' : 'guitar tab') : 'sheet music') + (over && over.label ? ' (' + over.label.toLowerCase() + ')' : ''))
       .replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
     document.body.classList.add('pdf-print');
     return { name, done };

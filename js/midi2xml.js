@@ -282,6 +282,13 @@
     const voices = [[], []];
     const endOf = (v) => (voices[v].length ? voices[v][voices[v].length - 1].off : -Infinity);
     for (const c of chords) {
+      // a melody sliding into its next note: the MIDI holds the old note a little into the new one (a sung or
+      // legato line). Still one line, so the old note ends where the new one starts, instead of the new one
+      // starting a second voice. (A note held on under the new one, or longer than a beat into it, is a voice.)
+      for (const vv of voices) {
+        const last = vv[vv.length - 1];
+        if (last && last.off > c.on && last.on < c.on && last.off <= c.off && last.off - c.on <= D) { last.off = c.on; break; }
+      }
       let v = endOf(0) <= c.on ? 0 : endOf(1) <= c.on ? 1 : -1;
       if (v < 0) {
         // both voices busy: cut short whichever frees up first, or join its chord if it starts here too
