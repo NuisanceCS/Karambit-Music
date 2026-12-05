@@ -71,6 +71,7 @@
     $('gpMonRow').classList.toggle('off', !S.opts.gMonitor);
     for (const b of $('gpTone').children) b.classList.toggle('on', b.dataset.v === S.opts.gTone);
     $('gpMonVol').value = S.opts.gMonVol;
+    leeway();
     $('gpLatency').value = S.opts.gLatency || 0;
     $('gpLatencyOut').textContent = (S.opts.gLatency > 0 ? '+' : '') + (S.opts.gLatency || 0) + ' ms';
     // tuner strings
@@ -79,6 +80,20 @@
   }
 
   // ---------------------------------------------------------------- meters and tuner, while open
+  // Tuning leeway, said three ways: cents, how much of a fret, and Hz on the lowest and highest strings
+  function leeway() {
+    const S = st(), c = S.opts.leeway || 40, t = currentTuning(), capo = S.gtr ? S.gtr.capo : 0;
+    const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+    const off = (m) => hz(m) * (Math.pow(2, c / 1200) - 1);
+    const lo = t[0] + capo, hi = t[t.length - 1] + capo;
+    const fmt = (x) => (x < 10 ? x.toFixed(1) : Math.round(x));
+    $('gpLeeway').value = c;
+    $('gpLeewayOut').textContent = '±' + c + ' cents';
+    $('gpLeewayNote').textContent = `A note can be up to ${c} cents out of tune and still count: ${c}% of the way to the next fret. ` +
+      `That's ±${fmt(off(lo))} Hz on the low ${P.Guitar.pcName(lo)} string (${fmt(hz(lo))} Hz) and ±${fmt(off(hi))} Hz on the high ${P.Guitar.pcName(hi)} (${fmt(hz(hi))} Hz). ` +
+      "Higher if notes you play keep missing; lower if notes you didn't mean to play count.";
+  }
+
   function tick() {
     raf = requestAnimationFrame(tick);
     const lv = P.Input.channelLevels();
@@ -199,6 +214,15 @@
     $('gpMonOff').onchange = mon;
     $('gpTone').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; st().opts.gTone = b.dataset.v; app().saveOpts(); app().applyMonitor(); fill(); };
     $('gpMonVol').oninput = () => { st().opts.gMonVol = +$('gpMonVol').value; app().saveOpts(); app().applyMonitor(); };
+    $('gpLeeway').oninput = () => {
+      const S = st();
+      S.opts.leeway = +$('gpLeeway').value;
+      app().saveOpts();
+      if ($('optLeeway')) $('optLeeway').value = S.opts.leeway;
+      if ($('ipLeeway')) { $('ipLeeway').value = S.opts.leeway; $('ipLeewayOut').textContent = '±' + S.opts.leeway + '¢'; }
+      leeway();
+    };
+    $('gpCalib').onclick = () => { $('gpCalib').blur(); hide(); app().startCalibration(); };
     $('gpLatency').oninput = () => {
       st().opts.gLatency = +$('gpLatency').value;
       app().saveOpts();

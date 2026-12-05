@@ -92,7 +92,8 @@
             <div><div class="ip-h">Band</div><div class="band-sub">The song's own instruments, playing along</div></div>
             <button id="bandOn" class="switch" role="switch" aria-checked="false" aria-label="Band on or off"><i></i></button>
           </div>
-          <label class="ip-slider band-vol"><span>Volume</span><input type="range" id="bandVol" min="0" max="100" step="1" value="70"><output id="bandVolOut">70%</output></label>
+          <label class="ip-slider band-vol" title="The other instruments, as a share of the main volume. Your own part follows the main volume and sits a little above them"><span>Others</span><input type="range" id="bandVol" min="0" max="100" step="1" value="100"><output id="bandVolOut">100%</output></label>
+          <p class="ip-hint band-note">Your part plays at the main volume, a little above the rest.</p>
           <div class="band-h">Tracks</div>
           <div id="bandTracks" class="band-tracks"></div>
           <p id="bandMsg" class="ip-hint" hidden></p>
@@ -136,10 +137,22 @@
     <button data-v="R" role="radio" title="Practise the right hand (blue)"><i class="dot r"></i>Right</button>
     <button data-v="L" role="radio" title="Practise the left hand (orange)"><i class="dot l"></i>Left</button>
   </div>
+    <button id="pedalBtn" class="tb-btn both-btn" aria-pressed="false" title="Sustain pedal: the notes Karambit plays ring on after the key comes up. Follows the song's pedal marks, or lifts at each change of chord">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3h8l1.5 13a2 2 0 0 1-2 2.2h-7a2 2 0 0 1-2-2.2z"/><path d="M5 21h14"/></svg>
+      <span class="lbl">Pedal</span>
+    </button>
     <div id="gViewSeg" class="seg" role="radiogroup" aria-label="Guitar view" hidden>
     <button data-v="notes" role="radio" title="Notes fall onto the fretboard: play them where they land">Notes</button>
     <button data-v="chords" role="radio" title="The song's chords: chord boxes, the strum pattern and the shape on the neck">Chords</button>
   </div>
+    <div id="gHandSeg" class="seg hands" role="radiogroup" aria-label="Which part of the piano piece" hidden>
+    <button data-v="R" role="radio" title="Play the right hand's part (the treble staff) on the guitar"><i class="dot r"></i>Treble</button>
+    <button data-v="L" role="radio" title="Play the left hand's part (the bass staff) on the guitar"><i class="dot l"></i>Bass</button>
+  </div>
+    <button id="gBothBtn" class="tb-btn both-btn" hidden aria-pressed="false" title="Hear both hands: Karambit plays the other hand's part (the faint notes) while you play yours">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+      <span class="lbl">Hear both</span>
+    </button>
     <select id="partSel" class="part-sel" hidden title="Which part of the song to play: the file has several (lead, rhythm, bass...)" aria-label="Part"></select>
     <button id="fitBtn" class="tb-btn tool" title="Fit the keyboard to this song (its lowest to highest note, plus 3 keys either side). Click again for all 88 keys">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h5M5.5 9.5 8 12l-2.5 2.5M21 12h-5M18.5 9.5 16 12l2.5 2.5"/><path d="M12 5v14"/></svg>
@@ -153,6 +166,11 @@
     <span>Speed</span>
     <input id="tempo" type="range" min="25" max="150" step="5" value="100">
     <output id="tempoOut">100%</output>
+  </label>
+    <label class="speed size" title="Note size: stretch the falling notes so busy parts are easier to read (they fall faster). Double-click to go back to 100%">
+    <span>Size</span>
+    <input id="noteSize" type="range" min="60" max="250" step="10" value="100">
+    <output id="noteSizeOut">100%</output>
   </label>
     <button id="loopBtn" class="tb-btn tool" title="Practise one part on repeat: press at the start of the part, then at its end">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/></svg>
@@ -245,7 +263,7 @@
   <button id="settingsClose">Done</button>
 </div>
 
-<div id="scorePage" class="score-page hidden">
+<div id="scorePage" class="score-page light hidden">
   <div class="sp-head">
     <span class="sp-hint">Click anywhere in the music to play from there</span>
     <span class="spacer"></span>
@@ -257,6 +275,8 @@
     <div class="seg sp-zoom" aria-label="Size">
       <button id="spZoomDown" title="Smaller" aria-label="Smaller">−</button><button id="spZoomOut" title="Back to normal size">100%</button><button id="spZoomIn" title="Bigger" aria-label="Bigger">+</button>
     </div>
+    <button id="spDark" title="Dark page (white text on dark), or black on white like printed music">Dark</button>
+    <button id="spPdf" title="Save what's shown here as a PDF, ready to print. It goes to your Downloads folder">Save PDF</button>
     <button id="spClose">Close</button>
   </div>
   <p id="spMsg" class="sp-msg"></p>
@@ -357,6 +377,17 @@
     <div id="gpStrings" class="gp-strings" aria-label="Each string's note, lowest first"></div>
     <p id="gpTuneNote" class="hint"></p>
   </section>
+  <section>
+    <h4>Tuner</h4>
+    <label class="gp-row gp-lat" title="How far out of tune a note can be and still count"><span>Tuning leeway</span><input id="gpLeeway" type="range" min="15" max="50" step="5"><output id="gpLeewayOut">±40 cents</output></label>
+    <p id="gpLeewayNote" class="hint"></p>
+    <div class="gp-tuner">
+      <div class="gp-note"><b id="gpNote">–</b><small id="gpHz">play one string</small></div>
+      <div class="gp-dial"><div id="gpTicks" class="gp-ticks"></div><i id="gpNeedle" class="gp-needle"></i><span class="gp-flat">flat</span><span id="gpCents" class="gp-cents"></span><span class="gp-sharp">sharp</span></div>
+    </div>
+    <div id="gpTuneStrings" class="gp-tune-strings"></div>
+    <p id="gpTunerNote" class="hint">The tuner listens while this panel is open. Click a string to hear its note.</p>
+  </section>
 
   <section>
     <h4>Neck and strumming</h4>
@@ -377,6 +408,8 @@
       <span>Input 2</span><span class="gp-meter"><i id="gpMeter2"></i></span><span id="gpMeter2Lbl" class="gp-ml"></span>
     </div>
     <p id="gpDevNote" class="hint">Plugged in through an audio interface (Focusrite, iRig, Behringer…) or a USB guitar cable? Pick it here, then the input the guitar is in. Strum hard: the bar should reach the yellow but not the end; if it doesn't, turn up the gain knob on the interface.</p>
+    <div class="gp-row gp-calib"><button id="gpCalib">Calibrate the microphone</button></div>
+    <p id="gpCalibNote" class="hint"></p>
   </section>
 
   <section>
@@ -394,21 +427,11 @@
     <label class="gp-row gp-lat"><span>Play-along timing</span><input id="gpLatency" type="range" min="-150" max="150" step="5"><output id="gpLatencyOut">0 ms</output></label>
     <p class="hint">If notes you play on time count as late in <b>Play along</b>, move this right (left if they count as early).</p>
   </section>
-
-  <section>
-    <h4>Tuner</h4>
-    <div class="gp-tuner">
-      <div class="gp-note"><b id="gpNote">–</b><small id="gpHz">play one string</small></div>
-      <div class="gp-dial"><div id="gpTicks" class="gp-ticks"></div><i id="gpNeedle" class="gp-needle"></i><span class="gp-flat">flat</span><span id="gpCents" class="gp-cents"></span><span class="gp-sharp">sharp</span></div>
-    </div>
-    <div id="gpTuneStrings" class="gp-tune-strings"></div>
-    <p id="gpTunerNote" class="hint">The tuner listens while this panel is open. Click a string to hear its note.</p>
-  </section>
 </div>
 
 <div id="calib" class="modal" hidden>
   <div class="modal-box">
-    <h3>Calibrate the microphone</h3>
+    <h3 id="calibTitle">Calibrate the microphone</h3>
     <p id="calibText">Play <b>middle C</b> (the key with the red dot) <b>3 times</b>, about a second apart.</p>
     <div id="calibDots" class="calib-dots"><span></span><span></span><span></span></div>
     <p id="calibHeard" class="hint">Listening…</p>
@@ -471,6 +494,11 @@
 <script src="js/midi2xml.js"></script>
 <script src="js/chords.js"></script>
 <script src="js/guitar.js"></script>
+<!-- A print-ready copy of the Score page (black on white), drawn only while a PDF is made -->
+<div id="pdfHost" class="pdf-host" aria-hidden="true" hidden>
+  <header class="pdf-head"><h1 id="pdfTitle"></h1><p id="pdfSub"></p></header>
+  <div id="pdfScore"></div>
+</div>
 <script src="lib/alphaTab.min.js"></script>
 <script src="js/guitarpro.js"></script>
 <script src="js/demo.js"></script>

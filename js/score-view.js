@@ -15,6 +15,9 @@
     if (!b) return null;
     if (b.chordOnly) return { kind: 'chords' };
     if (!b.measures || !b.measures.length) return null;
+    // the guitar, with no tab in the file that fits: Karambit's own (the notes on the fretboard, as tab)
+    const kt = ownTab(S);
+    if (kt) return { kind: 'score', bytes: kt.bytes, tracks: null, key: kt.key, measures: kt.measures };
     // a guitar part on the piano: the piano version written from its notes (a grand staff)
     const gtrPart = b.gp && (b.gp.parts.find((p) => p.index === b.gp.part) || {}).stringed !== false;
     if (b.source && b.source.kind === 'gp' && S.instrument === 'piano' && gtrPart && b.xml)
@@ -23,6 +26,68 @@
     if (b.xml) return { kind: 'score', bytes: new TextEncoder().encode(b.xml), tracks: null, key: (S.songKey || b.title) + ':xml' + b.xml.length };
     return null;
   }
+  // The file's own tab fits: it has strings and frets, for this tuning and capo
+  function fileTabFits(S) {
+    const b = S.baseSong, g = S.gtr;
+    if (!b || !g || !b.notes.some((n) => n.str)) return false;
+    return P.Guitar.sameTuning((b.guitar && b.guitar.tuning) || P.Guitar.TUNINGS[0].notes, g.tuning) && g.capo === ((b.guitar && b.guitar.capo) || 0);
+  }
+  // Karambit's own tab, written from the notes on the fretboard (a piano piece's chosen hand, or a tab moved to
+  // another tuning), with their rhythm. Its bars are the song's bars in the order they're played.
+  function ownTab(S) {
+    if (S.instrument !== 'guitar' || !S.gtr || S.gtr.view !== 'notes' || !S.song || fileTabFits(S)) return null;
+    const song = S.song;
+    if (song._ownTab !== undefined) return song._ownTab;
+    song._ownTab = null;
+    const ms = S.baseSong.measures;
+    if (!P.midiToScore || !ms || !ms.length) return null;
+    const notes = song.notes.filter((n) => n.str && n.fret != null);
+    if (!notes.length) return null;
+    // song time <-> ticks, bar by bar
+    const tpq = 960, starts = [];
+    let acc = 0;
+    for (const m of ms) { starts.push(acc); acc += Math.round((m.lenQ || 4) * tpq); }
+    const barAt = (t) => { let lo = 0, hi = ms.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ms[mid].start <= t) lo = mid; else hi = mid - 1; } return lo; };
+    const toTick = (t) => {
+      const i = barAt(t), m = ms[i], len = Math.round((m.lenQ || 4) * tpq);
+      const f = m.end > m.start ? (t - m.start) / (m.end - m.start) : 0;
+      return Math.round(starts[i] + Math.max(0, i === ms.length - 1 ? f : Math.min(1, f)) * len);
+    };
+    const toSec = (tick) => {
+      let i = 0;
+      while (i + 1 < ms.length && starts[i + 1] <= tick) i++;
+      const m = ms[i], len = Math.round((m.lenQ || 4) * tpq);
+      return m.start + ((tick - starts[i]) / len) * (m.end - m.start);
+    };
+    // time signatures from the bar lengths (the file's own when it matches: 6/8 rather than 3/4)
+    const [fn, fd] = ((S.baseSong.info && S.baseSong.info.time) || '').split('/').map(Number);
+    const sigOf = (q) => {
+      if (fn && fd && Math.abs((fn * 4) / fd - q) < 1e-6) return [fn, fd];
+      for (const d of [4, 8, 16]) { const n = (q * d) / 4; if (Math.abs(n - Math.round(n)) < 1e-6) return [Math.round(n), d]; }
+      return [4, 4];
+    };
+    const timeSigs = [];
+    let last = '';
+    ms.forEach((m, i) => { const [num, den] = sigOf(m.lenQ || 4); if (num + '/' + den !== last) { timeSigs.push({ tick: starts[i], num, den }); last = num + '/' + den; } });
+    const input = notes.map((n) => ({ midi: n.midi, on: toTick(n.start), off: Math.max(toTick(n.start) + 1, toTick(n.start + n.dur)), hand: 'R', str: n.str, fret: n.fret }));
+    let out = null;
+    try {
+      const info = S.baseSong.info || {};
+      const keySigs = info.keyFifths != null ? [{ tick: 0, fifths: info.keyFifths, minor: info.keyMode === 'minor' }] : [];
+      out = P.midiToScore({ tpq, notes: input, timeSigs, keySigs, toSec, lyrics: [], lyricItems: null, tab: { tuning: S.gtr.tuning, capo: S.gtr.capo || 0, name: 'Guitar' } });
+    } catch (e) { console.warn("Couldn't write the tab", e); }
+    if (!out || out.measures.length < ms.length) return null;
+    const hand = song.notes.length && S.baseSong.notes.some((n) => n.hand === 'L') ? S.opts.gHand || 'R' : '';
+    song._ownTab = {
+      xml: out.xml,
+      bytes: new TextEncoder().encode(out.xml),
+      measures: ms.map((m, i) => ({ ...m, index: i })),
+      key: (S.songKey || S.baseSong.title) + ':own:' + hand + ':' + S.gtr.tuning.join(',') + ':' + S.gtr.capo + ':' + notes.length,
+    };
+    return song._ownTab;
+  }
+  // The bars to follow on the drawing: Karambit's own tab has its bars in playing order
+  const barsOf = (st) => { const kt = ownTab(st); return kt ? kt.measures : st.baseSong && st.baseSong.measures; };
   // The tracks to draw: the chosen Guitar Pro part; for MusicXML on the guitar its tab parts, on the piano every part
   function tracksFor(score, src, guitar) {
     if (src.tracks) return src.tracks;
@@ -65,7 +130,14 @@
       st.display.staveProfile = { tab: at.StaveProfile.Tab, scoretab: at.StaveProfile.ScoreTab, score: at.StaveProfile.Score }[o.profile] ?? at.StaveProfile.Default;
       st.display.scale = o.scale || 1;
       st.notation.rhythmMode = at.TabRhythmMode.ShowWithBars; // stems and beams under the tab numbers
-      if (o.horizontal) {
+      if (o.print) {
+        // a PDF: Karambit's own heading takes the title's place (the copyright and tuning stay)
+        st.display.padding = [6, 2, 6, 2];
+        st.display.systemPaddingBottom = 26;
+        for (const k of ['ScoreTitle', 'ScoreSubTitle', 'ScoreArtist', 'ScoreAlbum', 'ScoreWords', 'ScoreMusic', 'ScoreWordsAndMusic', 'ChordDiagrams']) {
+          st.notation.elements.set(at.NotationElement[k], false);
+        }
+      } else if (o.horizontal) {
         st.display.padding = [8, 6, 8, 2];
         for (const k of ['ScoreTitle', 'ScoreSubTitle', 'ScoreArtist', 'ScoreAlbum', 'ScoreWords', 'ScoreMusic', 'ScoreWordsAndMusic', 'ScoreCopyright', 'GuitarTuning', 'TrackNames', 'ChordDiagrams']) {
           st.notation.elements.set(at.NotationElement[k], false);
@@ -96,6 +168,8 @@
         this.destroy();
         let score;
         try { score = at.importer.ScoreLoader.loadScoreFromBytes(src.bytes, new at.Settings()); } catch (err) { console.warn('alphaTab could not read the score', err); resolve(false); return; }
+        // Karambit's own tab is written as tab only; "Notes + tab" wants the notes above it too
+        if (src.measures && this.o.profile === 'scoretab') for (const tr of score.tracks) for (const s of tr.staves) s.showStandardNotation = true;
         const api = new at.AlphaTabApi(this.host, this.settings());
         this.api = api;
         let done = false;
@@ -110,7 +184,7 @@
           console.warn('alphaTab could not draw the score', err);
           if (!done) { done = true; this.destroy(); resolve(false); }
         });
-        this.key = src.key + (guitar ? ':g' : ':p') + ':' + this.o.profile;
+        this.key = src.key + (guitar ? ':g' : ':p') + ':' + this.o.profile + (this.o.dark ? ':dark' : '');
         api.renderScore(score, tracksFor(score, src, guitar));
       });
     }
@@ -196,6 +270,13 @@
   let open = false, building = false, lastScrollByUser = 0, lastAutoY = null;
   const S = () => P.app.state;
   const profile = () => (S().instrument === 'guitar' ? (S().opts.scoreNotes ? 'scoretab' : 'tab') : 'score');
+  // black on white like printed music, unless "Dark" is on
+  function applyTheme() {
+    const dark = !!S().opts.scoreDark;
+    $('scorePage').classList.toggle('light', !dark);
+    $('spDark').classList.toggle('on', dark);
+    $('spDark').setAttribute('aria-pressed', String(dark));
+  }
 
   async function build() {
     const st = S();
@@ -214,12 +295,13 @@
       return;
     }
     if (src.kind === 'chords') { buildChords(); return; }
-    const key = src.key + (st.instrument === 'guitar' ? ':g' : ':p') + ':' + profile();
+    const key = src.key + (st.instrument === 'guitar' ? ':g' : ':p') + ':' + profile() + (st.opts.scoreDark ? ':dark' : '');
     if (page && page.ready && page.key === key) { $('spWrap').hidden = false; placeBoxes(); return; }
     building = true;
     $('spMsg').textContent = 'Drawing the ' + (st.instrument === 'guitar' ? 'tab' : 'sheet music') + '…';
     $('spWrap').hidden = false;
-    if (!page) page = new AtScore($('spScore'), { dark: true, profile: profile(), scale: st.opts.scoreZoom || 1, onReady: () => placeBoxes() });
+    if (!page) page = new AtScore($('spScore'), { dark: !!st.opts.scoreDark, profile: profile(), scale: st.opts.scoreZoom || 1, onReady: () => placeBoxes() });
+    page.o.dark = !!st.opts.scoreDark;
     page.o.profile = profile();
     page.o.scale = st.opts.scoreZoom || 1;
     const ok = await page.load(src, st.instrument === 'guitar');
@@ -265,7 +347,7 @@
     if (!st.song) return;
     if (!$('spChords').hidden) { chordsFrame(jump); return; }
     if (!page || !page.ready || building) return;
-    const measures = st.baseSong && st.baseSong.measures;
+    const measures = barsOf(st);
     const p = page.posAt(measures, st.time);
     const cur = $('spCursor'), hl = $('spBarHl');
     if (!p) { cur.hidden = true; hl.hidden = true; return; }
@@ -404,6 +486,78 @@
       build();
     }
   }
+  // ---------------------------------------------------------------- saving a PDF
+  // The page as it's shown (the part, the hand, tab or notes and tab), drawn again in black on white at the width
+  // of an A4 page, then printed to a PDF
+  function pdfSubtitle(st) {
+    const b = st.baseSong, gtr = st.instrument === 'guitar', bits = [];
+    if (b.info && b.info.composer) bits.push(b.info.composer);
+    const part = b.gp && b.gp.parts.length > 1 ? (b.gp.parts.find((p) => p.index === b.gp.part) || {}).name : '';
+    if (part) bits.push(part);
+    if (gtr) {
+      const kt = ownTab(st);
+      if (kt && st.baseSong.notes.some((n) => n.hand === 'L') && !st.baseSong.notes.some((n) => n.str)) bits.push(st.opts.gHand === 'L' ? 'Bass part (left hand)' : 'Treble part (right hand)');
+      bits.push(profile() === 'scoretab' ? 'Notes and tab' : 'Guitar tab');
+      const name = P.Guitar.tuningName(st.gtr.tuning);
+      bits.push((name === 'Custom' ? P.Guitar.tuningLetters(st.gtr.tuning) : name + ' tuning') + (st.gtr.capo ? ', capo ' + st.gtr.capo : ''));
+    } else bits.push(b.chordOnly ? 'Chords' : 'Sheet music');
+    return bits.join(' · ');
+  }
+  // Draw the print copy; resolves to { name, done() } (done() clears it away again)
+  async function preparePdf() {
+    const st = S(), src = sourceOf(st);
+    if (!st.song || !src) throw new Error('open a song with sheet music or tab first');
+    const host = $('pdfHost'), box = $('pdfScore'), gtr = st.instrument === 'guitar';
+    host.hidden = false;
+    $('pdfTitle').textContent = st.baseSong.title || 'Untitled';
+    $('pdfSub').textContent = pdfSubtitle(st);
+    let pg = null;
+    const done = () => {
+      document.body.classList.remove('pdf-print');
+      if (pg) pg.destroy();
+      box.innerHTML = '';
+      host.hidden = true;
+    };
+    try {
+      if (src.kind === 'chords') {
+        box.className = 'pdf-chords';
+        box.innerHTML = $('spChords').innerHTML;
+      } else {
+        box.className = '';
+        pg = new AtScore(box, { print: true, profile: profile(), scale: 0.85 });
+        if (!(await pg.load(src, gtr))) throw new Error("the music couldn't be drawn");
+      }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    } catch (err) { done(); throw err; }
+    const part = (b) => (b.gp && b.gp.parts.length > 1 ? ' - ' + ((b.gp.parts.find((p) => p.index === b.gp.part) || {}).name || '') : '');
+    const name = ((st.baseSong.title || 'Song') + part(st.baseSong) + ' - ' + (gtr ? (src.kind === 'chords' ? 'chords' : 'guitar tab') : 'sheet music'))
+      .replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+    document.body.classList.add('pdf-print');
+    return { name, done };
+  }
+  async function exportPdf() {
+    const btn = $('spPdf');
+    btn.disabled = true;
+    btn.textContent = 'Making the PDF…';
+    let job = null;
+    try {
+      job = await preparePdf();
+      if (window.karambitDesktop && window.karambitDesktop.savePdf) {
+        const where = await window.karambitDesktop.savePdf(job.name);
+        if (where) P.app.showToast('Saved <b>' + esc(where.split(/[\\/]/).pop()) + '</b> to your Downloads folder.', 5000);
+      } else {
+        window.print(); // (in a browser: its own print window, where "Save as PDF" is one of the printers)
+      }
+    } catch (err) {
+      console.warn(err);
+      P.app.showToast("Couldn't make the PDF: " + esc(err.message || String(err)), 6000);
+    } finally {
+      if (job) job.done();
+      btn.disabled = false;
+      btn.textContent = 'Save PDF';
+    }
+  }
+
   function zoom(d) {
     const st = S();
     st.opts.scoreZoom = Math.max(0.6, Math.min(1.8, Math.round(((st.opts.scoreZoom || 1) + d) * 10) / 10));
@@ -415,10 +569,19 @@
   function wire() {
     $('scoreBtn').onclick = () => { $('scoreBtn').blur(); show(!open); };
     $('spClose').onclick = () => show(false);
+    $('spPdf').onclick = () => { $('spPdf').blur(); exportPdf(); };
     $('spZoomIn').onclick = () => zoom(0.1);
     $('spZoomDown').onclick = () => zoom(-0.1);
     $('spZoomOut').onclick = () => { S().opts.scoreZoom = 1.1; zoom(-0.1); };
     $('spZoomOut').textContent = Math.round((S().opts.scoreZoom || 1) * 100) + '%';
+    $('spDark').onclick = () => {
+      S().opts.scoreDark = !S().opts.scoreDark;
+      P.app.saveOpts();
+      $('spDark').blur();
+      applyTheme();
+      if (open) build();
+    };
+    applyTheme();
     $('spTabMode').onclick = (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -432,7 +595,7 @@
     $('spWrap').addEventListener('click', (e) => {
       if (!page || !page.ready) return;
       const s = page.surface().getBoundingClientRect();
-      playFrom(page.timeAt(S().baseSong.measures, e.clientX - s.left, e.clientY - s.top, S().time));
+      playFrom(page.timeAt(barsOf(S()), e.clientX - s.left, e.clientY - s.top, S().time));
     });
     $('spChords').addEventListener('click', (e) => {
       const el = e.target.closest('[data-t]');
@@ -445,7 +608,7 @@
 
   P.ScorePage = {
     get open() { return open; },
-    show, frame, fillParts,
+    show, frame, fillParts, preparePdf,
     // a different song (or part) was opened
     songChanged() { lastChord = lastSyl = -1; if (open) build(); },
     sourceOf,
@@ -453,14 +616,14 @@
 
   // ---------------------------------------------------------------- the tab strip above the fretboard
   let strip = null, stripKey = '';
+  let runs = [], runsFor = null;
   P.AtStrip = {
     // The file's own tab can be shown when the notes are where the file puts them (its tuning and capo)
     applies(st) {
       if (st.instrument !== 'guitar' || !st.gtr || st.gtr.view !== 'notes' || !st.baseSong || st.baseSong.chordOnly) return false;
+      // the file's own tab when it fits this tuning, else Karambit's
       const src = sourceOf(st);
-      if (!src || src.kind !== 'score' || !st.song.notes.some((n) => n.str)) return false;
-      const g = st.baseSong.guitar || {};
-      return P.Guitar.sameTuning(g.tuning || P.Guitar.TUNINGS[0].notes, st.gtr.tuning) && st.gtr.capo === (g.capo || 0);
+      return !!(src && src.kind === 'score' && (src.measures || fileTabFits(st)));
     },
     get ready() { return !!(strip && strip.ready); },
     // Draw the song's tab in one line; resolves true if it's ready to show
@@ -468,7 +631,7 @@
       const host = $('atStrip');
       if (!this.applies(st)) { this.clear(); return false; }
       const src = sourceOf(st);
-      const key = src.key + ':' + (st.baseSong.title || '') + ':' + st.baseSong.measures.length;
+      const key = src.key + ':' + (st.baseSong.title || '') + ':' + barsOf(st).length;
       if (strip && strip.ready && stripKey === key) return true;
       if (!strip) strip = new AtScore(host, { horizontal: true, profile: 'tab', scale: 1 });
       stripKey = key;
@@ -482,17 +645,54 @@
       const s = strip.surface();
       return Math.max(60, Math.ceil(s.offsetHeight || s.getBoundingClientRect().height));
     },
-    // Scroll the line so song time sits under the playhead (at playX), drawn at `scale`
-    // Where song time t is along the strip (its own pixels), for dragging it
+    // Where song time t is along the strip (its own pixels): exactly, at its notes
     xAt(st, t) {
-      const p = strip && strip.ready && st.baseSong && strip.posAt(st.baseSong.measures, t);
+      const p = strip && strip.ready && st.baseSong && strip.posAt(barsOf(st), t);
       return p ? p.x : null;
     },
-    draw(st, playX, scale) {
+    // A steadier position for scrolling (as the piano's sheet music does): even speed through each bar, with
+    // changes of speed blended over about a second, so uneven spacing (long rests, busy bars) doesn't jerk the
+    // strip along. Repeats still jump back, as they must. Also what dragging the strip follows.
+    scrollAt(st, t) {
+      if (!strip || !strip.ready || !st.baseSong) return null;
+      const ms = barsOf(st);
+      if (!ms || !ms.length) return null;
+      if (runsFor !== ms) { // stretches of bars played in written order
+        runsFor = ms;
+        runs = [];
+        ms.forEach((m, i) => runs.push(i && m.index === ms[i - 1].index + 1 ? runs[i - 1] : i));
+      }
+      const idx = (tt) => { let lo = 0, hi = ms.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ms[mid].start <= tt) lo = mid; else hi = mid - 1; } return lo; };
+      const lin = (i, tt) => {
+        const m = ms[i], b = strip.bars.get(m.index);
+        if (!b) return null;
+        const nb = i + 1 < ms.length && runs[i + 1] === runs[i] ? strip.bars.get(ms[i + 1].index) : null;
+        const x1 = nb ? nb.x : b.x + b.w;
+        const f = m.end > m.start ? Math.max(0, Math.min(1, (tt - m.start) / (m.end - m.start))) : 0;
+        return b.x + f * (x1 - b.x);
+      };
+      const i0 = idx(t), run = runs[i0];
+      const N = 8, W = 0.6; // samples each side, seconds each side
+      let sum = 0, wsum = 0;
+      for (let k = -N; k <= N; k++) {
+        const tk = t + (k / N) * W, i = idx(tk);
+        if (runs[i] !== run) continue;
+        const x = lin(i, tk);
+        if (x == null) continue;
+        const w = N + 1 - Math.abs(k); // triangle weights
+        sum += w * x;
+        wsum += w;
+      }
+      return wsum ? sum / wsum : lin(i0, t);
+    },
+    // Scroll the strip so song time sits near the playhead (at playX), drawn at `scale`; the line itself goes to
+    // exactly where the music is, and drifts back as the scrolling catches up
+    draw(st, playX, scale, line) {
       if (!strip || !strip.ready) return;
-      const p = strip.posAt(st.baseSong.measures, st.time);
-      if (!p) return;
-      $('atStrip').style.transform = `translateX(${Math.round(playX - p.x * scale)}px) scale(${scale})`;
+      const x = this.xAt(st, st.time), sx = this.scrollAt(st, st.time);
+      if (x == null || sx == null) return;
+      $('atStrip').style.transform = `translateX(${(playX - sx * scale).toFixed(1)}px) scale(${scale})`;
+      if (line) line.style.transform = `translateX(${((x - sx) * scale).toFixed(1)}px)`;
     },
   };
 

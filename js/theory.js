@@ -422,6 +422,7 @@
     if (show) {
       const S = P.app && P.app.state;
       if (S && S.playing) P.app.togglePlay();
+      if (P.ScorePage && P.ScorePage.open) P.ScorePage.show(false); // one page at a time: Theory or Score
       render();
     }
   }

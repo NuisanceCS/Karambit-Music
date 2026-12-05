@@ -364,7 +364,8 @@
 
     // 1. Sound
     progress(0.01, 'Recording the sound…');
-    const events = song.notes.map((n) => ({ midi: n.midi, vel: n.vel || 80, at: pl.hold + (n.start - pl.tStart) / pl.tempo, dur: n.dur / pl.tempo }));
+    const durOf = (n) => (P.app && P.app.pedalDur ? P.app.pedalDur(n) : n.dur); // (with the sustain pedal, if it's on)
+    const events = song.notes.map((n) => ({ midi: n.midi, vel: n.vel || 80, at: pl.hold + (n.start - pl.tStart) / pl.tempo, dur: durOf(n) / pl.tempo }));
     const buf = await P.Synth.renderOffline(events, pl.total, cfg.sound, END_FADE, (f) => progress(0.01 + 0.05 * f, 'Recording the sound…'));
     check();
     const acfg = await pickAudioConfig(buf.sampleRate);

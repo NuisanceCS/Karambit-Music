@@ -1,6 +1,6 @@
 // Karambit desktop shell (Electron). The app itself is the same web page in ../index.html;
 // this file only opens the window and handles things a desktop app needs (microphone permission, links).
-const { app, BrowserWindow, session, shell, systemPreferences, Menu, screen } = require('electron');
+const { app, BrowserWindow, session, shell, systemPreferences, Menu, screen, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -90,6 +90,17 @@ app.whenReady().then(async () => {
   } else {
     Menu.setApplicationMenu(null);
   }
+
+  // Sheet music and tab saved as a PDF (from the Score page): the page's print layout, into Downloads
+  ipcMain.handle('karambit:savePdf', async (e, name) => {
+    const data = await e.sender.printToPDF({ printBackground: true, preferCSSPageSize: true });
+    const stem = String(name).replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Karambit';
+    let target = path.join(app.getPath('downloads'), stem + '.pdf');
+    for (let i = 2; fs.existsSync(target); i++) target = path.join(app.getPath('downloads'), `${stem} (${i}).pdf`);
+    fs.writeFileSync(target, data);
+    shell.showItemInFolder(target);
+    return target;
+  });
 
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

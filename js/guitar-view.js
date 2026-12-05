@@ -294,11 +294,41 @@
     ctx.restore();
   }
 
+  // An open string played while the hand is up the neck: the frets the hand is on (the notes played with it, else
+  // the nearest ones before and after it), so the open note can be shown there, not only far off at the nut.
+  // null when the hand is near the nut anyway (less than 4 frets up).
+  function openHand(S, geo, n) {
+    if (!n.str || n.fret !== geo.capo) return null;
+    const key = geo.capo;
+    if (n._hand && n._hand.key === key) return n._hand.span;
+    const notes = S.song.notes;
+    let i = n._idx;
+    if (notes[i] !== n) i = n._idx = notes.indexOf(n);
+    const fretted = (m) => m.str && m.fret != null && m.fret > geo.capo;
+    let set = [];
+    for (let j = i - 1; j >= 0 && notes[j].start > n.start - 0.03; j--) if (fretted(notes[j])) set.push(notes[j]);
+    for (let j = i + 1; j < notes.length && notes[j].start < n.start + 0.03; j++) if (fretted(notes[j])) set.push(notes[j]);
+    if (!set.length) {
+      let a = null, b = null;
+      for (let j = i - 1; j >= 0 && notes[j].start > n.start - 1; j--) if (fretted(notes[j])) { a = notes[j]; break; }
+      for (let j = i + 1; j < notes.length && notes[j].start < n.start + 1; j++) if (fretted(notes[j])) { b = notes[j]; break; }
+      set = [a, b].filter(Boolean);
+    }
+    let span = null;
+    if (set.length) {
+      const lo = Math.min(...set.map((m) => m.fret)), hi = Math.max(...set.map((m) => m.fret));
+      if (lo - geo.capo >= 4) span = { lo, hi };
+    }
+    n._hand = { key, span };
+    return span;
+  }
+
   function drawNotes(S, nowMs) {
     const geo = geometry(S);
     const { top } = geo;
     const t = S.time, tempo = S.tempo;
-    const pps = top / (VISIBLE_SECONDS * tempo);
+    const vis = P.Renderer && P.Renderer.visibleFor ? P.Renderer.visibleFor(S) : VISIBLE_SECONDS; // (the "Size" setting)
+    const pps = top / (vis * tempo);
     const yOf = (sec) => top - (sec - t) * pps;
     // fret lanes
     for (let f = geo.lo; f <= geo.hi; f++) {
@@ -319,7 +349,7 @@
       ctx.rect(0, 0, W, top);
       ctx.clip();
       const notes = S.song.notes;
-      const tMax = t + VISIBLE_SECONDS * tempo + 0.2, tMin = t - S.song.maxDur - 0.1;
+      const tMax = t + vis * tempo + 0.2, tMin = t - S.song.maxDur - 0.1;
       let lo = 0, hi = notes.length;
       while (lo < hi) { const mid = (lo + hi) >> 1; if (notes[mid].start < tMin) lo = mid + 1; else hi = mid; }
       // notes on the same fret at the same moment share one block, striped by string
@@ -330,6 +360,43 @@
         const key = Math.round(n.start * 40) + ':' + n.fret;
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(n);
+      }
+      // The other hand's part (a piano piece on the guitar): faint grey ghosts under the notes, with a dashed edge,
+      // where they'd be played. Not yours to play; heard with "Hear both". Grey, not the string's colour, so they
+      // stay in the background
+      const ghosts = S.song.ghosts;
+      if (ghosts && ghosts.length) {
+        let g0 = 0, g1 = ghosts.length;
+        while (g0 < g1) { const mid = (g0 + g1) >> 1; if (ghosts[mid].start < tMin) g0 = mid + 1; else g1 = mid; }
+        ctx.lineWidth = ui;
+        ctx.setLineDash([3 * ui, 4 * ui]);
+        for (let i = g0; i < ghosts.length && ghosts[i].start <= tMax; i++) {
+          const n = ghosts[i];
+          if (n.fret == null || !n.str) continue;
+          const yb = yOf(n.start), yt = yOf(n.start + n.dur);
+          if (yb < 0) continue;
+          const c = cellOf(geo, n.fret), w = Math.max(14 * ui, c.w * 0.8), x = c.x + (c.w - w) / 2;
+          const h = Math.max(16 * ui, yb - yt - 2 * ui), col = '#aeb4c2';
+          roundRect(x, yb - h, w, h, Math.min(7 * ui, w / 3));
+          ctx.globalAlpha = 0.045;
+          ctx.fillStyle = col;
+          ctx.fill();
+          ctx.globalAlpha = 0.2;
+          ctx.strokeStyle = col;
+          ctx.stroke();
+          if (h >= 15 * ui) {
+            ctx.globalAlpha = 0.32;
+            const fs = Math.min(13 * ui * txt, w * 0.5, h * 0.8);
+            ctx.font = `600 ${fs}px ${FONT}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'bottom';
+            ctx.fillStyle = col;
+            const rel = n.fret - geo.capo;
+            ctx.fillText(String(geo.capo && rel >= 0 ? rel : n.fret), x + w / 2, yb - 3 * ui);
+          }
+        }
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
       }
       const tagList = []; // playing marks, drawn over all the notes
       // Slides first, under the notes: a band from the sliding note into the note it slides to (or, for a slide
@@ -375,31 +442,52 @@
         }
       }
       ctx.lineCap = 'butt';
+      // An open string while the hand is up the neck is drawn where the hand is: a wide bar across those frets (and a
+      // little either side), under the hand's own notes, marked 0 at both ends. Those go first, so they sit underneath.
+      const order = [];
       for (const grp of groups.values()) {
         grp.sort((a, b) => a.str - b.str);
+        let span = null;
+        for (const n of grp) {
+          const sp = openHand(S, geo, n);
+          if (sp) span = span ? { lo: Math.min(span.lo, sp.lo), hi: Math.max(span.hi, sp.hi) } : { ...sp };
+        }
+        order.push({ grp, span });
+      }
+      order.sort((a, b) => (b.span ? 1 : 0) - (a.span ? 1 : 0));
+      for (const { grp, span } of order) {
         const n0 = grp[0];
         const yb = yOf(n0.start), yt = yOf(n0.start + Math.max(...grp.map((n) => n.dur)));
         if (yb < 0) continue;
         const c = cellOf(geo, n0.fret);
-        const w = Math.max(14 * ui, c.w * 0.8), x = c.x + (c.w - w) / 2;
+        let w = Math.max(14 * ui, c.w * 0.8), x = c.x + (c.w - w) / 2;
+        let edge = 0;
+        if (span) {
+          const a = cellOf(geo, span.lo), b = cellOf(geo, span.hi);
+          edge = Math.max(24 * ui, a.w * 0.5);
+          x = Math.max(cellOf(geo, geo.capo).x + cellOf(geo, geo.capo).w, a.x - edge);
+          w = Math.min(W - 2, b.x + b.w + edge) - x;
+          edge = Math.min(edge, a.x - x);
+        }
         const h = Math.max(16 * ui, yb - yt - 2 * ui);
         const target = step && grp.some((n) => step.notes.includes(n) && !n.hit);
         const hit = grp.every((n) => n.hit), missed = grp.some((n) => n.state === 'missed');
         ctx.globalAlpha = (hit || missed) && S.mode !== 'listen' ? 0.4 : 1;
         // a bent note bends: its upper half curves over toward the higher frets (further for a bigger bend)
-        const bent = grp.find((n) => n.tech && n.tech.bend);
+        const bent = span ? null : grp.find((n) => n.tech && n.tech.bend);
         const bendDx = bent ? Math.min(c.w * 0.9, 44 * ui) * Math.min(1, Math.max(0.4, bendSemis(bent.tech.bend) / 2)) : 0;
         const shape = () => (bent ? bentPath(x, yb, w, h, bendDx, Math.min(7 * ui, w / 3)) : roundRect(x, yb - h, w, h, Math.min(7 * ui, w / 3)));
         shape();
         ctx.save();
         ctx.clip();
         const sw = w / grp.length;
+        if (span) ctx.globalAlpha *= 0.55; // see-through, so the hand's notes on top stand out
         if (bent) { ctx.fillStyle = strColor(bent.str); ctx.fillRect(x, yb - h, w + bendDx + 1, h); }
         else grp.forEach((n, k) => { ctx.fillStyle = strColor(n.str); ctx.fillRect(x + k * sw, yb - h, sw + 0.5, h); });
         ctx.restore();
         shape();
-        ctx.lineWidth = (target ? 2 + pulse * 1.5 : 1) * ui;
-        ctx.strokeStyle = target ? '#ffffff' : 'rgba(0,0,0,0.35)';
+        ctx.lineWidth = (target ? 2 + pulse * 1.5 : span ? 2 : 1) * ui;
+        ctx.strokeStyle = target ? '#ffffff' : span ? strColor(n0.str) : 'rgba(0,0,0,0.35)';
         ctx.stroke();
         ctx.globalAlpha = 1;
         P.redOutline(ctx, P.noteRed(grp, nowMs), ui); // a wrong note, or a string of the chord not heard
@@ -407,7 +495,17 @@
         const tags = techTags(grp);
         if (tags && yb - h > 14 * ui) tagList.push({ tags, cx: x + w / 2, top: yb - h, faded: hit && S.mode !== 'listen' });
         // the fret number at the bottom of the block (where it lands), the string names above when there's room
-        if (h >= 15 * ui) {
+        if (span && h >= 15 * ui) {
+          // "0" at both ends, in the bits of the bar the hand's notes don't cover
+          const fs = Math.min(17 * ui * txt, Math.max(12 * ui, edge * 0.8), h * 0.8);
+          ctx.font = `800 ${fs}px ${FONT}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillStyle = '#f4f6fa';
+          const ex = Math.max(edge, 14 * ui) / 2;
+          ctx.fillText('0', x + ex, yb - 3 * ui);
+          ctx.fillText('0', x + w - ex, yb - 3 * ui);
+        } else if (h >= 15 * ui) {
           const fs = Math.min(17 * ui * txt, w * 0.62, h * 0.8);
           ctx.font = `800 ${fs}px ${FONT}`;
           ctx.textAlign = 'center';
@@ -481,6 +579,32 @@
       const brNow = barreOf(geo, nowSet), brNext = after ? barreOf(geo, after.notes) : null;
       if (brNext && !(brNow && brNow.fret === brNext.fret && brNow.a === brNext.a && brNow.b === brNext.b)) drawBarre(geo, brNext, true);
       if (brNow) drawBarre(geo, brNow, false);
+      // an open string while the hand is up the neck: the string lights up from the nut to where the hand is
+      for (const n of near ? step.notes.filter((m) => !m.hit) : nowSet) {
+        const sp = openHand(S, geo, n);
+        if (!sp) continue;
+        const c = cellOf(geo, sp.hi), y = geo.yOfStr(n.str);
+        ctx.save();
+        ctx.globalAlpha = near ? 0.45 + pulse * 0.35 : 0.55;
+        ctx.strokeStyle = strColor(n.str);
+        ctx.lineWidth = 4 * ui;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(xOf(geo, n.fret), y);
+        ctx.lineTo(c.x + c.w, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      // the other hand's notes sounding now (ghosts): faint dashed rings, under everything that's yours
+      if (S.song.ghosts) {
+        ctx.save();
+        ctx.globalAlpha = 0.3;
+        for (const n of S.song.ghosts) {
+          if (n.start > t) break;
+          if (t < n.start + n.dur && n.str && n.fret != null) marker(geo, n.str, n.fret, { dash: true, color: '#aeb4c2' });
+        }
+        ctx.restore();
+      }
       if (after) for (const n of after.notes) if (n.str && !taken.has(n.str + ':' + n.fret)) marker(geo, n.str, n.fret, { dash: true, label: n.fret - geo.capo >= 0 && geo.capo ? n.fret - geo.capo : n.fret });
       for (const n of S.song.notes) {
         if (n.start > t) break;

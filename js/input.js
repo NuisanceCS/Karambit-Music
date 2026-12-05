@@ -392,7 +392,7 @@
       peaky(p, arr, p.bin * binHz < 200 ? 6 : 3);
     const notes = [];
     // for calibration: how loud middle C's first few harmonics came through, before anything is taken away
-    notes.probe = partials(60).slice(0, 4).map((p) => p.a);
+    notes.probe = partials(mic.calibNote || 60).slice(0, 4).map((p) => p.a);
     let first = 0;
     for (let it = 0; it < 8 && notes.length < 6; it++) {
       let best = null;

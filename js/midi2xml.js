@@ -272,6 +272,7 @@
       if (!byKey.has(k)) byKey.set(k, { on: n.on, off: n.off, notes: [], arp: false, trem: 0 });
       const c = byKey.get(k);
       if (!c.notes.includes(n.midi)) c.notes.push(n.midi);
+      if (n.str) (c.tab || (c.tab = {}))[n.midi] = [n.str, n.fret];
       if (n.arp) c.arp = true;
       if (n.trem) c.trem = n.trem;
     }
@@ -289,6 +290,7 @@
         if (last.on < c.on) last.off = c.on;
         else {
           for (const x of c.notes) if (!last.notes.includes(x)) last.notes.push(x);
+          if (c.tab) last.tab = Object.assign(last.tab || {}, c.tab);
           last.notes.sort((a, b) => a - b);
           continue;
         }
@@ -404,6 +406,7 @@
     if (o.tieStop) n += '<tied type="stop"/>';
     if (o.tieStart) n += '<tied type="start"/>';
     if (o.tupStart) n += '<tuplet type="start" bracket="yes"/>';
+    if (o.tech) n += `<technical><string>${o.tech[0]}</string><fret>${o.tech[1]}</fret></technical>`;
     if (o.arp) n += '<arpeggiate/>';
     if (o.trem) n += `<ornaments><tremolo type="single">${o.trem}</tremolo></ornaments>`;
     if (o.tupStop) n += '<tuplet type="stop"/>';
@@ -507,6 +510,7 @@
           tupStart: j === 0 && e.tupStart, tupStop: j === 0 && e.tupStop, beams: j === 0 ? e.beams : null,
           lyric: j === 0 && e.first ? e.chord.lyric : null,
           arp: e.chord.arp && !e.tieStop, trem: j === 0 && e.chord.trem && e.len >= 6 ? e.chord.trem : 0,
+          tech: e.chord.tab && e.chord.tab[midi] ? [e.chord.tab[midi][0], e.chord.tab[midi][1] - (opts.capo || 0)] : null,
         });
       });
     }
@@ -517,10 +521,12 @@
   //       lyrics: [{tick, text, joinNext}] from the file, or lyricItems: [{mi, q, g, text, joinNext, color}] (edited) }
   // out: { xml, measures, lyricItems, staffCount }: measures ties song time to the written measures (for the
   //      sheet strip); lyricItems are the lyrics by bar (mi), beat (q, quarter notes) and staff (g), with times
-  P.midiToScore = function ({ tpq, notes, timeSigs, keySigs, toSec, lyrics, lyricItems }) {
+  //     tab: { tuning (lowest string first), capo, name }: a guitar tab instead, every note on the one staff with
+  //     its string and fret (notes: str, 1 = the highest string, and fret, counted from the nut)
+  P.midiToScore = function ({ tpq, notes, timeSigs, keySigs, toSec, lyrics, lyricItems, tab }) {
     if (!notes.length) return null;
     const toU = (tick) => (tick * D) / tpq;
-    let ns = notes.map((n) => ({ midi: n.midi, on: toU(n.on), off: toU(n.off), staff: n.hand === 'L' ? 2 : 1 }));
+    let ns = notes.map((n) => ({ midi: n.midi, on: toU(n.on), off: toU(n.off), staff: !tab && n.hand === 'L' ? 2 : 1, str: n.str, fret: n.fret }));
     const endRaw = Math.max(...ns.map((n) => n.off));
     const ms = buildMeasures(timeSigs.map((t) => ({ u: toU(t.tick), num: t.num, den: t.den })), endRaw);
 
@@ -601,7 +607,14 @@
       if (mi === 0) attr += `<divisions>${D}</divisions>`;
       if (!prevKey || prevKey.fifths !== key.fifths) attr += `<key><fifths>${key.fifths}</fifths><mode>${key.minor ? 'minor' : 'major'}</mode></key>`;
       if (time !== prevTime) attr += `<time><beats>${m.num}</beats><beat-type>${m.den}</beat-type></time>`;
-      if (mi === 0) {
+      if (mi === 0 && tab) {
+        const lines = tab.tuning.map((m, i) => {
+          const p = spell(m, 0);
+          return `<staff-tuning line="${i + 1}"><tuning-step>${p.step}</tuning-step>${p.alter ? `<tuning-alter>${p.alter}</tuning-alter>` : ''}<tuning-octave>${p.octave}</tuning-octave></staff-tuning>`;
+        }).join('');
+        // (guitar music is written an octave above where it sounds)
+        attr += `<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>-1</octave-change></transpose><clef><sign>TAB</sign><line>5</line></clef><staff-details><staff-lines>${tab.tuning.length}</staff-lines>${lines}${tab.capo ? `<capo>${tab.capo}</capo>` : ''}</staff-details>`;
+      } else if (mi === 0) {
         attr += twoStaves
           ? '<staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef>'
           : `<clef><sign>${oneClef}</sign><line>${oneClef === 'G' ? 2 : 4}</line></clef>`;
@@ -615,8 +628,9 @@
         if (!staves[si].length) return;
         const staff = twoStaves ? si + 1 : 1;
         const vBase = si === 0 ? 1 : 5;
-        const second = voiceXml(m, voices[1], ptrs[si][1], vBase + 1, staff, { fifths: key.fifths, optional: true, hiddenRests: true, stem: 'down' });
-        const first = voiceXml(m, voices[0], ptrs[si][0], vBase, staff, { fifths: key.fifths, stem: second ? 'up' : null, restLyrics: restLyrics[si] });
+        const capo = tab ? tab.capo || 0 : 0;
+        const second = voiceXml(m, voices[1], ptrs[si][1], vBase + 1, staff, { fifths: key.fifths, optional: true, hiddenRests: true, stem: 'down', capo });
+        const first = voiceXml(m, voices[0], ptrs[si][0], vBase, staff, { fifths: key.fifths, stem: second ? 'up' : null, restLyrics: restLyrics[si], capo });
         parts.push(first);
         if (second) parts.push(second);
       });
@@ -626,7 +640,7 @@
     });
 
     const xml = '<?xml version="1.0" encoding="UTF-8"?>' +
-      '<score-partwise version="3.1"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>' +
+      '<score-partwise version="3.1"><part-list><score-part id="P1"><part-name>' + esc(tab ? tab.name || 'Guitar' : 'Piano') + '</part-name></score-part></part-list>' +
       `<part id="P1">${body}</part></score-partwise>`;
     const sec = (u) => toSec((u * tpq) / D);
     const measures = ms.map((m, i) => ({ index: i, start: sec(m.start), end: sec(m.start + m.len), lenQ: m.len / D }));

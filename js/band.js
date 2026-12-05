@@ -41,7 +41,11 @@
   function ensureSynth() {
     if (synth || !window.alphaTab) return synth;
     const at = window.alphaTab;
-    synth = new at.synth.AlphaSynth(new at.synth.AlphaSynthScriptProcessorOutput(), 500);
+    // The sound output first: the synth takes its sample rate from it when it's made, and before the output has
+    // started it assumes 44,100 a second. On a 48,000 setup (most Windows PCs) the band then played 9% fast and sharp.
+    const out = new at.synth.AlphaSynthScriptProcessorOutput();
+    try { out.activate(); } catch (e) {}
+    synth = new at.synth.AlphaSynth(out, 500);
     synth.soundFontLoaded.on(() => { sfState = 'ready'; render(); });
     synth.soundFontLoadFailed.on((e) => { sfState = 'failed'; console.warn('Band: the SoundFont failed to load', e); render(); });
     synth.midiLoaded.on(() => { midiReady = true; applied = new Map(); render(); });
@@ -78,23 +82,29 @@
     }
   }
 
+  // The mix. The main volume sets your part (and the whole band with it); the band slider sets the other
+  // instruments, as a share of that. Your part sits a little above the rest (OTHERS), so you can pick it out.
+  const OTHERS = 0.6; // the other tracks' level against your part at 100% (about 4 dB under it)
   function setVolume() {
     if (!synth) return;
     const o = opts();
-    const app = o.muted ? 0 : Math.pow((o.volume == null ? 100 : o.volume) / 100, 2);
-    synth.masterVolume = Math.pow((o.bandVol == null ? 70 : o.bandVol) / 100, 2) * app;
+    synth.masterVolume = o.muted ? 0 : Math.pow((o.volume == null ? 100 : o.volume) / 100, 2);
+    applyMix();
   }
+  const bandLevel = () => { const v = opts().bandVol; return Math.pow((v == null ? 100 : v) / 100, 2) * OTHERS; };
 
-  // Each track's channels muted or not: the ones you muted, and your own part except in Listen
-  function applyMutes() {
-    if (!score || !midiReady) return;
-    const S = st(), mutes = mutesFor(), mine = S.baseSong.gp.part;
+  // Each track's channels: muted or not (the ones you muted, and your own part except in Listen), and how loud
+  function applyMix() {
+    if (!synth || !score || !midiReady) return;
+    const S = st(), mutes = mutesFor(), mine = S.baseSong.gp.part, others = bandLevel();
     for (const tr of score.tracks) {
       const off = mutes.has(tr.index) || (tr.index === mine && S.mode !== 'listen');
+      const vol = tr.index === mine ? 1 : others;
       for (const ch of new Set([tr.playbackInfo.primaryChannel, tr.playbackInfo.secondaryChannel])) {
-        if (applied.get(ch) === off) continue;
-        applied.set(ch, off);
-        synth.setChannelMute(ch, off);
+        const was = applied.get(ch) || {};
+        if (was.off !== off) synth.setChannelMute(ch, off);
+        if (was.vol !== vol) synth.setChannelVolume(ch, vol);
+        applied.set(ch, { off, vol });
       }
     }
   }
@@ -109,7 +119,7 @@
     if (sig !== songSig) { songSig = sig; refresh(); }
     if (!synth) return;
     const ready = active();
-    if (ready) applyMutes();
+    if (ready) applyMix();
     const want = ready && S.song && S.playing && !S.waiting && !S.finished && S.time >= 0 && !document.querySelector('.sheet-wrap.scrubbing');
     if (!want) {
       if (playing) { synth.pause(); playing = false; }
@@ -127,8 +137,9 @@
       pos.at = now;
     }
     if (!playing) { synth.play(); playing = true; }
+    if (applied.size === 0 || now - pos.mixAt > 2000) { applied = new Map(); pos.mixAt = now; applyMix(); } // (set again now and then, in case a jump reset the channels)
   }
-  const pos = { raw: 0, at: 0 };
+  const pos = { raw: 0, at: 0, mixAt: 0 };
 
   // A new song, part, instrument or mode
   function refresh() {
@@ -161,7 +172,7 @@
     $('bandBtn').title = on ? "The band is on: the song's other instruments play along with you" : "The band is off: turn it on to hear the song's other instruments";
     $('bandOn').setAttribute('aria-checked', String(on));
     $('bandOn').classList.toggle('on', on);
-    $('bandVol').value = o.bandVol == null ? 70 : o.bandVol;
+    $('bandVol').value = o.bandVol == null ? 100 : o.bandVol;
     $('bandVolOut').textContent = $('bandVol').value + '%';
     $('bandCard').classList.toggle('off', !on);
     if (!open) return;
@@ -176,7 +187,7 @@
     $('bandTracks').innerHTML = list.map((tr) => {
       const you = tr.index === mine;
       const muted = mutes.has(tr.index);
-      const sub = you ? (listen ? 'Your part' : 'Your part · heard in Listen') : tr.staves ? familyOf(tr) : '';
+      const sub = you ? (listen ? 'Your part · at the main volume' : 'Your part · heard in Listen') : tr.staves ? familyOf(tr) : '';
       return `<div class="band-row${muted ? ' muted' : ''}${you ? ' you' : ''}">` +
         `<span class="band-name"><b>${P.app.esc(tr.name || 'Track ' + (tr.index + 1))}</b>${sub ? `<small>${P.app.esc(sub)}</small>` : ''}</span>` +
         `<button class="band-mute${muted ? ' muted' : ''}" data-i="${tr.index}" title="${muted ? 'Unmute' : 'Mute'} ${P.app.esc(tr.name || 'this track')}" aria-pressed="${muted}">${SPEAKER}</button></div>`;
@@ -227,7 +238,7 @@
       m.has(i) ? m.delete(i) : m.add(i);
       o.bandMutes[st().songKey] = [...m];
       P.app.saveOpts();
-      applyMutes();
+      applyMix();
       render();
     };
     // the app's own volume (and mute) turns the band up and down too

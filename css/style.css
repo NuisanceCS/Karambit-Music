@@ -154,6 +154,7 @@ body.home .tb-practice, body.home #libraryBtn, body.home #progress, body.home #v
 .switch:hover { filter: brightness(1.1); background-color: #485067; }
 .switch.on:hover { background: var(--right); }
 .band-vol { grid-template-columns: 60px 1fr 40px; }
+.band-note { margin-top: -6px; }
 .band-h { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-top: 2px; }
 .band-tracks { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; margin: -2px -6px 0; padding: 0 6px; }
 .band-row { display: flex; align-items: center; gap: 10px; padding: 6px 4px 6px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
@@ -171,11 +172,16 @@ body.home .tb-practice, body.home #libraryBtn, body.home #progress, body.home #v
 .band-mute:hover { background: rgba(255, 255, 255, 0.06); }
 .ip-card.off .band-vol, .ip-card.off .band-tracks, .ip-card.off .band-h { opacity: 0.45; }
 
+/* Hear both (a piano piece on the guitar): lit when the other hand plays along */
+.both-btn.on { color: var(--text); border-color: rgba(77, 163, 255, 0.55); background: rgba(77, 163, 255, 0.12); }
+.both-btn.on svg { color: var(--right); }
+
 /* Labels everywhere; on narrower windows the least-needed ones go first */
 .lbl-k { color: var(--muted); font-weight: 500; }
-@media (max-width: 1380px) { .speed > span, .brand span { display: none; } }
+/* (Speed and Size keep their words: two sliders side by side need them. They get shorter instead) */
+@media (max-width: 1380px) { .brand span { display: none; } .speed { gap: 7px; padding: 0 9px; } .speed input[type=range] { width: 64px; } }
 @media (max-width: 1240px) {
-  .tools .tb-btn:not(#loopBtn) .lbl, .tb-out .lbl, .lbl-k, .band-btn .lbl { display: none; }
+  .tools .tb-btn:not(#loopBtn) .lbl, .tb-out .lbl, .lbl-k, .band-btn .lbl, .both-btn .lbl { display: none; }
   .tools .tb-btn:not(#loopBtn), .tb-out .tb-btn { width: 32px; padding: 0; justify-content: center; }
 }
 @media (max-width: 1040px) {
@@ -736,6 +742,8 @@ body.guitar .sheet-wrap .playhead { background: #e0703a; }
 #gpMonVol { flex: 1; accent-color: var(--right); }
 .gp-lat input { flex: 1.2; accent-color: var(--right); }
 .gp-lat output { min-width: 56px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+#gpLeewayOut { min-width: 74px; }
+.gp-calib { margin-top: 12px; }
 .gp-tuner { display: flex; align-items: center; gap: 16px; }
 .gp-note { width: 82px; flex: none; text-align: center; }
 .gp-note b { display: block; font-size: 44px; line-height: 50px; font-weight: 700; color: #ffc24d; }
@@ -798,5 +806,36 @@ body:not(.guitar) .gtr-only, body.guitar .piano-only { display: none; }
 .sc-ch.now { background: var(--right); color: #08111f; }
 .sc-syl { cursor: pointer; border-radius: 4px; }
 .sc-syl.now { color: #9cc4ff; }
+/* The Score page is black on white like printed music (the default); "Dark" turns it back to the app's colours */
+.score-page.light { --bg: #ffffff; --panel: #f4f5f7; --panel-2: #f1f2f4; --line: #d3d6dd; --text: #15171c; --muted: #5d6475; color: var(--text); }
+.score-page.light .sp-head { background: rgba(255, 255, 255, 0.95); border-bottom-color: #e1e3e8; }
+.score-page.light button:hover, .score-page.light select:hover { border-color: #a9afbc; }
+.score-page.light .seg { background: #eceef2; border-color: #d8dbe1; }
+.score-page.light .seg button:hover { background: rgba(0, 0, 0, 0.05); }
+.score-page.light .seg button.on { background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15), inset 0 0 0 1px #cfd3da; }
+.score-page.light .sp-box { background: transparent; border-color: transparent; box-shadow: none; }
+.score-page.light .sp-bar-hl { background: rgba(79, 157, 255, 0.14); }
+.score-page.light .sp-cursor { box-shadow: 0 0 6px rgba(79, 157, 255, 0.5); }
+.score-page.light .sc-box { background: #ffffff; border-color: #e1e3e8; }
+.score-page.light .sc-ch { color: #c25a00; }
+.score-page.light .sc-only .sc-ch { background: #f4f5f7; }
+.score-page.light .sc-ch.now { color: #ffffff; }
+.score-page.light .sc-syl.now { color: #1f6fd6; }
+#spDark.on { background: #2a2f3d; border-color: #3a4052; color: #e8eaf0; }
 /* the guitar tab strip drawn by alphaTab */
 .at-strip { position: absolute; left: 0; top: 0; width: 100%; min-height: 20px; transform-origin: 0 0; will-change: transform; }
+
+/* Saving a PDF (Score page): a black-on-white copy at the width of an A4 page, printed on its own */
+.pdf-host { position: fixed; left: 0; top: 0; width: 700px; background: #fff; color: #111; visibility: hidden; pointer-events: none; z-index: -1; }
+.pdf-host[hidden] { display: none; }
+.pdf-head h1 { margin: 0 0 4px; font-size: 22px; font-weight: 700; color: #111; }
+.pdf-head p { margin: 0 0 16px; font-size: 12px; color: #555; }
+#pdfScore .at-surface { height: auto !important; overflow: visible !important; }
+#pdfScore .at-surface > div { position: relative !important; top: auto !important; left: auto !important; display: block !important; break-inside: avoid; page-break-inside: avoid; }
+.pdf-chords, .pdf-chords * { color: #111 !important; background: none !important; border-color: #bbb !important; box-shadow: none !important; }
+@media print {
+  @page { size: A4; margin: 12mm; }
+  html, body.pdf-print { height: auto !important; overflow: visible !important; background: #fff !important; }
+  body.pdf-print > *:not(#pdfHost) { display: none !important; }
+  body.pdf-print #pdfHost { position: static; visibility: visible; width: auto; z-index: auto; }
+}

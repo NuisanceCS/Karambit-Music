@@ -5,6 +5,7 @@
   let ctx = null, master = null, noiseBuf = null;
   let level = 0.8; // master gain: 0.8 at full volume
   const held = new Map(); // midi -> voice (for keys held down)
+  const ringing = new Map(); // midi -> voice (keys let go while the sustain pedal holds them)
   const voices = new Set();
 
   function ensure() {
@@ -434,16 +435,22 @@
     },
     noteOn(midi, vel = 90) {
       if (held.has(midi)) held.get(midi).release();
+      if (ringing.has(midi)) { ringing.get(midi).release(); ringing.delete(midi); } // struck again: the old one stops
       held.set(midi, makeVoice(midi, vel));
     },
-    noteOff(midi) {
+    // Let go of a key; `ring` (seconds) keeps it sounding that much longer, as if the sustain pedal held it
+    noteOff(midi, ring = 0) {
       const v = held.get(midi);
-      if (v) { v.release(); held.delete(midi); }
+      if (!v) return;
+      held.delete(midi);
+      if (ring > 0.02) { v.release(ctx.currentTime + ring); ringing.set(midi, v); }
+      else v.release();
     },
     stopAll() {
       if (!ctx) return;
       for (const v of [...voices]) v.release();
       held.clear();
+      ringing.clear();
     },
   };
 })();

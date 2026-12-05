@@ -8,7 +8,9 @@
     good: '#3ddc84', bad: '#ff5c5c', heard: '#b48cff',
     middleC: '#a4161a',
   };
-  const VISIBLE_SECONDS = 3; // real seconds of music shown above the keyboard
+  const VISIBLE_SECONDS = 3; // real seconds of music shown above the keyboard (at the normal note size)
+  // "Size" stretches the falling notes: bigger means taller notes, further apart, falling faster (fewer seconds shown)
+  const visibleFor = (S) => VISIBLE_SECONDS / Math.max(0.5, Math.min(3, ((S && S.opts && S.opts.noteSize) || 100) / 100));
   const LYR_H = 44;          // lyrics bar under the keys (only when the song has lyrics)
   const FONT = '-apple-system, "Segoe UI", sans-serif';
 
@@ -188,7 +190,8 @@
       new ResizeObserver(resize).observe(c);
     },
     get geometry() { return geo; },
-    visibleSeconds: VISIBLE_SECONDS,
+    get visibleSeconds() { return visibleFor(P.state); },
+    visibleFor,
     // Draw one frame into another 2D context (used for video export). o: { width, height, scale, textScale, lyrics }
     drawTo(c2d, S, nowMs, o) {
       const saved = [ctx, W, H, dpr, geo, barH, ui, txt, lyricsOk];
@@ -231,7 +234,7 @@
       }
 
       const tempo = S.tempo;
-      const pps = kbTop / (VISIBLE_SECONDS * tempo); // pixels per song-second
+      const pps = kbTop / (visibleFor(S) * tempo); // pixels per song-second
       const t = S.time;
       const yOf = (sec) => kbTop - (sec - t) * pps;
 
@@ -254,7 +257,7 @@
         ctx.rect(0, 0, W, kbTop);
         ctx.clip();
         const notes = S.song.notes;
-        const tMax = t + VISIBLE_SECONDS * tempo + 0.2;
+        const tMax = t + visibleFor(S) * tempo + 0.2;
         let lo = 0, hi = notes.length;
         const tMin = t - S.song.maxDur - 0.1;
         while (lo < hi) { const mid = (lo + hi) >> 1; if (notes[mid].start < tMin) lo = mid + 1; else hi = mid; }

@@ -85,9 +85,16 @@
         const fretted = c.filter((o) => o.f > capo).map((o) => o.f);
         const span = fretted.length ? Math.max(...fretted) - Math.min(...fretted) : 0;
         const center = fretted.length ? fretted.reduce((a, b) => a + b, 0) / fretted.length : null;
-        let own = (span > 3 ? (span - 3) * 12 : 0) + 0.15 * (center || 0) - 0.4 * (c.length - fretted.length);
+        const opens = c.length - fretted.length;
+        const own = (span > 3 ? (span - 3) * 12 : 0) + 0.15 * (center || 0);
         for (const st of states) {
           let cost = st.cost + own;
+          // Open strings are welcome low on the neck. With the hand 4+ frets up they're awkward to find, so they
+          // cost a bit more than a fretted note under the hand would: used up there only to save a real jump
+          if (opens) {
+            const hand = center != null ? center : st.center;
+            cost += opens * (hand && hand - capo >= 4 ? 0.15 * hand + 1 : -0.4);
+          }
           if (center != null && st.center) cost += Math.abs(center - st.center) * (Math.abs(center - st.center) > 4 ? 1.6 : 0.9);
           for (const o of c) { const r = st.ring.get(o.i); if (r && r > g.time + 0.05) cost += 2; } // that string is still ringing
           next.push({ cost, center: center == null ? st.center : center, c, from: st });

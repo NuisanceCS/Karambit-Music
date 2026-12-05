@@ -11,6 +11,25 @@
 
   // ---------------------------------------------------------------- MIDI
 
+  // The sustain pedal's marks ([{ t (seconds), kind: 'down' | 'up' | 'change' }]) as the stretches it is held down:
+  // [[down, up], ...] in song seconds. A "change" lets it up and presses it again straight away.
+  function pedalSpans(evs, endSec) {
+    evs.sort((a, b) => a.t - b.t);
+    const out = [];
+    let down = null;
+    for (const e of evs) {
+      if (e.kind === 'down' || e.kind === 'change') {
+        if (down != null && e.kind === 'change' && e.t - down > 0.02) out.push([down, e.t]);
+        if (down == null || e.kind === 'change') down = e.t;
+      } else if (down != null) {
+        if (e.t - down > 0.02) out.push([down, e.t]);
+        down = null;
+      }
+    }
+    if (down != null && endSec - down > 0.02) out.push([down, endSec]);
+    return out;
+  }
+
   P.parseMidi = function (buffer, opts = {}) {
     const u8 = new Uint8Array(buffer);
     const dv = new DataView(buffer);
@@ -46,6 +65,7 @@
     let copyright = '';
     const tracks = [];
     const chProgram = new Array(16).fill(0); // General MIDI program per channel (0 = piano)
+    const pedalEvs = []; // the sustain pedal (controller 64): { tick, ch, down }
 
     for (let t = 0; t < ntrks && pos + 8 <= u8.length; t++) {
       const id = str(4);
@@ -82,6 +102,7 @@
         const d2 = type === 0xc0 || type === 0xd0 ? 0 : u8[pos++];
         if (type === 0xc0) chProgram[ch] = d1; // the instrument (General MIDI program) on this channel
         if (ch === 9) continue; // drums
+        if (type === 0xb0 && d1 === 64) { pedalEvs.push({ tick, ch, down: d2 >= 64 }); continue; }
         const key = ch * 128 + d1;
         if (type === 0x90 && d2 > 0) {
           if (!open.has(key)) open.set(key, []);
@@ -190,6 +211,18 @@
       console.warn('Could not write sheet music for this MIDI file:', e);
     }
     const song = { title: (tracks[0] && tracks[0].name) || '', notes, bars, info, tempoMap };
+    // the sustain pedal, where the file has it: held while any channel holds it
+    if (pedalEvs.length) {
+      pedalEvs.sort((a, b) => a.tick - b.tick);
+      const held = new Set(), evs = [];
+      for (const e of pedalEvs) {
+        const was = held.size > 0;
+        if (e.down) held.add(e.ch); else held.delete(e.ch);
+        if (was !== held.size > 0) evs.push({ t: toSec(e.tick), kind: held.size ? 'down' : 'up' });
+      }
+      const spans = pedalSpans(evs, Math.max(...notes.map((n) => n.start + n.dur)));
+      if (spans.length) song.pedal = spans;
+    }
     // Mostly guitar sounds (General MIDI 24-31), or tracks named for a guitar: a guitar song
     const all = tracks.flatMap((tr) => tr.notes.filter((n) => n.ch !== 9).map((n) => ({ gtr: chProgram[n.ch] >= 24 && chProgram[n.ch] <= 31, named: /guitar|gtr/i.test(tr.name || '') })));
     if (all.length && all.filter((x) => x.gtr || x.named).length >= all.length * 0.6) song.guitar = { tuning: null, tab: false };
@@ -423,6 +456,7 @@
       const measures = kids(partEl, 'measure').map((m) => {
         const notes = [];
         const tempos = [];
+        const pedals = []; // the sustain pedal's marks: { q, kind }
         const lyrics = [];
         const heads = []; // the first note of each chord, for adding lyrics to: {q, durQ, staff, el}
         const rests = []; // rests, for words sung over silence: {q, durQ, staff, el, div, hidden, tuplet}
@@ -463,6 +497,19 @@
                 }
               }
               if (bpm > 0) tempos.push({ q: cursor / divisions, bpm });
+              // the sustain pedal: a "Ped." mark (or a pedal line), or the playback hint on <sound>
+              const at = (cursor + (el.nodeName === 'direction' ? kidNum(el, 'offset', 0) : 0)) / divisions;
+              if (el.nodeName === 'direction') {
+                for (const pd of el.querySelectorAll('direction-type > pedal')) {
+                  const ty = pd.getAttribute('type');
+                  const kind = ty === 'start' || ty === 'resume' ? 'down' : ty === 'stop' || ty === 'discontinue' ? 'up' : ty === 'change' ? 'change' : null;
+                  if (kind) pedals.push({ q: at, kind });
+                }
+              }
+              const dp = snd && snd.getAttribute('damper-pedal');
+              if (dp && !(el.nodeName === 'direction' && el.querySelector('direction-type > pedal'))) {
+                pedals.push({ q: at, kind: dp === 'yes' || parseFloat(dp) >= 50 ? 'down' : 'up' });
+              }
               break;
             }
             case 'barline': {
@@ -527,7 +574,7 @@
           }
           maxCursor = Math.max(maxCursor, cursor);
         }
-        return { notes, tempos, lyrics, heads, rests, lenQ: maxCursor / divisions, barlines };
+        return { notes, tempos, pedals, lyrics, heads, rests, lenQ: maxCursor / divisions, barlines };
       });
       return { measures, staves, tuning, name: (partEl.ownerDocument.querySelector(`score-part[id="${partEl.getAttribute('id')}"] part-name`) || {}).textContent || '' };
     });
@@ -559,6 +606,7 @@
     // Pass 3: lay the measures out on one timeline (in quarter notes), merging tied notes.
     const notesQ = [];
     const temposQ = [];
+    const pedalsQ = [];
     const barsQ = [];
     let qPos = 0;
     const openTies = new Map();
@@ -578,6 +626,7 @@
         if (!m) return;
         len = Math.max(len, m.lenQ);
         for (const t of m.tempos) temposQ.push({ q: qPos + t.q, bpm: t.bpm });
+        for (const pd of m.pedals) pedalsQ.push({ q: qPos + pd.q, kind: pd.kind });
         for (const ly of m.lyrics) lyricsQ.push({ ...ly, mq: ly.q, q: qPos + ly.q, mi, part: pi, pass });
         for (const nt of m.notes) {
           const absQ = qPos + nt.q;
@@ -640,6 +689,10 @@
     const measures = placed.map((p) => ({ index: p.mi, start: toSec(p.q), end: toSec(p.q + p.len), lenQ: p.len }));
     const tempoMap = temposQ.length ? segs.map((sg) => ({ t: sg.sec, bpm: sg.bpm })) : [];
     const song = { title: title.trim(), notes, bars: barsQ.map(toSec), measures, xml: text, info: xmlInfo(doc, partEls, temposQ, notes), tempoMap };
+    if (pedalsQ.length) {
+      const spans = pedalSpans(pedalsQ.map((pd) => ({ t: toSec(pd.q), kind: pd.kind })), toSec(qPos));
+      if (spans.length) song.pedal = spans;
+    }
     // A guitar score: a tab staff (strings and frets), or a part named for a guitar
     const tabPart = parts.find((p) => p.tuning);
     if (tabPart || notes.some((n) => n.str) || parts.some((p) => /guitar|gtr|ukulele|banjo/i.test(p.name))) {
