@@ -7,6 +7,8 @@ Open sheet music, a MIDI file or a Guitar Pro tab, and Karambit turns it into fa
 
 <p align="center">Free and open source · Windows and Mac · no account, no ads, no subscription</p>
 
+![Karambit playing Ode to Joy: the sheet music scrolls above the falling notes and the keyboard](docs/screenshots/piano.png)
+
 ---
 
 ## Download
@@ -30,6 +32,8 @@ Get the latest version from the **[Releases page](../../releases)**:
 - The **band** plays along: the other instruments in a Guitar Pro file play around your part, in time with you.
 - A built-in **tuner**, and a setting for slightly out-of-tune guitars.
 
+![Guitar mode in Chords view: the chords coming up, the strumming pattern, the fretboard and the words](docs/screenshots/guitar.png)
+
 ### Your music
 - Opens **MusicXML** (`.mxl`, `.musicxml`), **MIDI** (`.mid`) and **Guitar Pro** files. Drag them onto the window, and they stay in your library, in folders.
 - **MIDI files get real sheet music:** Karambit writes the score from the notes, with rests, ties, triplets and key changes.
@@ -42,10 +46,14 @@ Get the latest version from the **[Releases page](../../releases)**:
 - **Lessons** on scales, modes, chords, inversions, the circle of fifths, intervals and rhythm. Click anything to hear it.
 - **Practice games:** note reading, ear training and a rhythm tap-along.
 
+![The music theory page: a scale on the fretboard and the chords in its key](docs/screenshots/theory.png)
+
 ### Make videos and share
 - **Video studio:** export a piano or guitar tutorial video as an MP4 (720p to 4K, up to 60 fps). It has a title intro, the sheet music or tab, falling notes, lyrics, your own colours and backgrounds, and a live preview.
 - **Thumbnails and screenshots:** save the title card at 1440p for YouTube, or any frame of the video.
 - **Export** sheet music as PDF, MIDI or MusicXML (with either hand left out if you like), guitar tab as PDF, Guitar Pro, MIDI or text, and lyrics as text or SRT subtitles.
+
+![The video studio: a live preview of the video with its looks, colours and effects](docs/screenshots/video-studio.png)
 
 ### Sounds
 A recorded grand piano, plus felt piano, electric piano, music box and organ. Recorded steel-string, nylon and electric guitars, plus a heavy distorted electric for metal.
