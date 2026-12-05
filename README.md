@@ -2,71 +2,74 @@
 
 <h1 align="center">Karambit</h1>
 
-<p align="center"><b>Learn piano and guitar from the songs you love.</b><br>
-Open sheet music, a MIDI file or a Guitar Pro tab, and Karambit turns it into falling notes that wait for you to play them, with the real score scrolling along above.</p>
+<p align="center">Learn piano and guitar from the songs you actually want to play.<br>
+Open sheet music, a MIDI file or a Guitar Pro tab and the notes fall towards the keys, with the real score scrolling along above. It waits for you to play each one.</p>
 
-<p align="center">Free and open source · Windows and Mac · no account, no ads, no subscription</p>
+<p align="center">Free and open source, for Windows and Mac.</p>
 
-![Karambit playing Ode to Joy: the sheet music scrolls above the falling notes and the keyboard](docs/screenshots/piano.png)
+![Karambit playing Ode to Joy, with the sheet music above the falling notes and the keyboard](docs/screenshots/piano.png)
 
 ---
 
 ## Download
 
-Get the latest version from the **[Releases page](../../releases)**:
+Grab the latest version from the [Releases page](../../releases).
 
-- **Windows:** download `Karambit Setup ….exe` and run it. Windows may show a "Windows protected your PC" warning because the app isn't signed: click **More info**, then **Run anyway**.
-- **Mac:** download the `.dmg`, open it and drag Karambit to Applications. The Mac app isn't signed with a paid Apple certificate, so the first time you open it macOS will refuse. Right-click Karambit in Applications, choose **Open**, then confirm. If macOS says the app is "damaged", run `xattr -cr /Applications/Karambit.app` in Terminal once.
+- **Windows:** download `Karambit Setup ….exe` and run it. The app isn't signed, so Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**.
+- **Mac:** download the `.dmg`, open it and drag Karambit to Applications. The app isn't signed with a paid Apple certificate, so macOS will refuse to open it the first time. Right-click Karambit in Applications, choose **Open** and confirm. If it says the app is "damaged", run `xattr -cr /Applications/Karambit.app` in Terminal once.
 
 ## What it does
 
-### Practise piano
-- **Wait for me:** the song stops at every note until you play the right keys. **Play along** keeps going in time, and **Listen** just plays it for you.
-- Hears you through the **microphone** (no special hardware), a **MIDI keyboard**, or your computer keys.
-- Practise the **right hand, left hand or both**, slow it down, stretch the falling notes for busy parts, and **loop** a hard passage.
-- A **sustain pedal** that follows the pedal marks in the file.
+### Practice piano
+- **Wait for me** stops the song at every note until you play the right keys. **Play along** keeps going in time, and **Listen** just plays it for you.
+- Plug in a MIDI keyboard, play into your microphone, or use your computer keys. You can connect a guitar too, through a mic or an audio interface.
+- Practice both hands, or the right and left hand on their own. Slow it down, stretch the notes out when a part gets busy, and loop the bit you keep messing up.
+- Opens MusicXML (`.mxl`, `.musicxml`, `.xml`), MIDI (`.mid`, `.midi`) and Guitar Pro files.
 
-### Practise guitar
-- A full fretboard with the notes, or the chord shapes, coming towards you. Any tuning, with a capo.
-- Opens **Guitar Pro** files (`.gp`, `.gpx`, `.gp5`, `.gp4`, `.gp3`) with all their parts, plus a tab strip with bends, slides and palm mutes.
-- The **band** plays along: the other instruments in a Guitar Pro file play around your part, in time with you.
-- A built-in **tuner**, and a setting for slightly out-of-tune guitars.
+![Liszt's La Campanella in Karambit, with the chord names beside the falling notes](docs/screenshots/la-campanella.webp)
 
-![Guitar mode in Chords view: the chords coming up, the strumming pattern, the fretboard and the words](docs/screenshots/guitar.png)
+### Practice guitar
+- The whole fretboard, with the notes or the chord shapes coming at you. Any tuning, with or without a capo.
+- Opens Guitar Pro files (`.gp`, `.gpx`, `.gp5`, `.gp4`, `.gp3`) with all their parts, and chord sheets (`.txt`, ChordPro). The tab scrolls along the top with bends, slides and palm mutes.
+- The band plays the rest of a Guitar Pro file around your part and keeps in time with you. Turn it on or off, set its volume, or mute single instruments.
+- A built-in tuner, and a setting for guitars that are slightly out of tune.
+
+![Guitar mode in the chords view, with the chords coming up, the strumming pattern, the fretboard and the words](docs/screenshots/guitar.png)
 
 ### Your music
-- Opens **MusicXML** (`.mxl`, `.musicxml`), **MIDI** (`.mid`) and **Guitar Pro** files. Drag them onto the window, and they stay in your library, in folders.
-- **MIDI files get real sheet music:** Karambit writes the score from the notes, with rests, ties, triplets and key changes.
-- **Transpose** any song into another key in one click. The sheet music, falling notes, guitar frets and chords all follow.
-- **Lyrics** show karaoke-style. The **lyrics editor** lets you add or fix the words by clicking notes in the sheet music.
-- The **score page** shows the whole piece on one page. Click anywhere to play from there.
+- Drag files onto the window and they stay in your library. You can sort them into folders.
+- MIDI files get proper sheet music. Karambit writes the score from the notes, rests, ties, triplets and key changes included.
+- Play piano pieces on guitar and guitar pieces on piano. A piano piece gets its own tab, and a guitar part gets sheet music for both hands.
+- Move any song into another key with one click. The sheet music, falling notes, frets and chords all change with it.
+- Lyrics show up karaoke-style, and you can add or fix the words yourself by clicking notes in the sheet music.
+- The score page shows the whole piece on one page. Click anywhere on it to play from there.
 
-### Learn the theory
-- **This song:** its key, every chord numbered (I, IV, V, vi…), and the patterns it repeats.
-- **Lessons** on scales, modes, chords, inversions, the circle of fifths, intervals and rhythm. Click anything to hear it.
-- **Practice games:** note reading, ear training and a rhythm tap-along.
+### Learn some theory
+- See the key of the song you have open, every chord in it numbered (I, IV, V, vi…), and the progressions it repeats.
+- Lessons on scales, modes, chords, inversions, the circle of fifths, intervals and rhythm. Click anything to hear it.
+- Practice note reading, train your ear, or tap along to rhythms.
 
-![The music theory page: a scale on the fretboard and the chords in its key](docs/screenshots/theory.png)
+![The music theory page, with a scale on the fretboard and the chords in its key](docs/screenshots/theory.png)
 
-### Make videos and share
-- **Video studio:** export a piano or guitar tutorial video as an MP4 (720p to 4K, up to 60 fps). It has a title intro, the sheet music or tab, falling notes, lyrics, your own colours and backgrounds, and a live preview.
-- **Thumbnails and screenshots:** save the title card at 1440p for YouTube, or any frame of the video.
-- **Export** sheet music as PDF, MIDI or MusicXML (with either hand left out if you like), guitar tab as PDF, Guitar Pro, MIDI or text, and lyrics as text or SRT subtitles.
+### Make videos
+- Turn any song into a piano or guitar tutorial video (MP4, 720p up to 4K, up to 60 fps), with a title intro, the sheet music or tab, the falling notes and the lyrics. Pick your own colours and background and watch the preview change as you go.
+- Save a 1440p thumbnail of the title card for YouTube, or a screenshot of any frame.
+- Export sheet music as PDF, MIDI or MusicXML (leave out either hand if you want), tab as PDF, Guitar Pro, MIDI or text, and lyrics as text or SRT subtitles.
 
-![The video studio: a live preview of the video with its looks, colours and effects](docs/screenshots/video-studio.png)
+![The video studio, with a live preview of the video and its colour and effect settings](docs/screenshots/video-studio.png)
 
 ### Sounds
-A recorded grand piano, plus felt piano, electric piano, music box and organ. Recorded steel-string, nylon and electric guitars, plus a heavy distorted electric for metal.
+A recorded grand piano, plus felt piano, electric piano, music box and organ. Recorded steel-string, nylon and electric guitars, and a distorted electric for heavier stuff.
 
 ## Getting started
 
-1. Open **Your songs** and pick one of the built-in practice songs, or drag in your own file.
-2. Click **Mic off** (top right) to turn listening on, and put your laptop near the instrument. If the wrong octave lights up, use **Settings → Calibrate microphone**.
-3. Press **Space** and play.
+1. Open **Library** and pick one of the built-in songs, or drag in your own file.
+2. Click **Mic off** (top right) to start listening, and put your laptop near your instrument. If the wrong octave lights up, go to **Settings → Calibrate microphone**.
+3. Press Space and play.
 
-**Shortcuts:** Space plays or pauses, R restarts, and the arrow keys jump back or forward. M puts down a marker and B jumps back to it. A W S E D F T G Y H U J K play notes from your computer keyboard, and Z / X change the octave.
+Shortcuts: Space plays or pauses, R restarts, and the arrow keys jump back or forward. M drops a marker and B jumps back to it. A W S E D F T G Y H U J K play notes from your computer keyboard, and Z / X change the octave.
 
-**Where to find music:** [MuseScore](https://musescore.com) has a lot of free sheet music (download it as MusicXML or MIDI). Only have a PDF or photo of the music? Convert it to MusicXML with [Audiveris](https://github.com/Audiveris/audiveris/releases) (free), then open the `.mxl`.
+Looking for music? [MuseScore](https://musescore.com) has loads of free sheet music you can download as MusicXML or MIDI. If you only have a PDF or a photo, convert it to MusicXML with [Audiveris](https://github.com/Audiveris/audiveris/releases) (free) and open the `.mxl`.
 
 ## For developers
 
