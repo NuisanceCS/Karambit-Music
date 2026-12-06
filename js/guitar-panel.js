@@ -55,8 +55,10 @@
     const beats = S.song && S.instrument === 'guitar' ? P.GuitarView.beatAt(S, S.time).beats : 4;
     const ps = $('gpPattern');
     ps.innerHTML = '';
+    if (S.baseSong && !S.baseSong.chordOnly && S.baseSong.notes.length) ps.add(new Option('As written in the tab', 'tab'));
     for (const p of P.Guitar.patternsFor(beats)) ps.add(new Option(p.name, p.id));
     ps.value = g ? g.pattern : P.Guitar.patternsFor(beats)[0].id;
+    if (ps.selectedIndex < 0) ps.selectedIndex = 0;
     ps.disabled = !g;
     // inputs
     const dev = $('gpDevice');

@@ -12,6 +12,7 @@
     steps: [], stepIdx: 0,
     time: 0, playing: false, waiting: false, finished: false,
     mode: 'wait', tempo: 1,
+    hide: new Set(), // a song's other parts hidden completely: not drawn, not heard, not in videos
     play: new Set(['R', 'L']), // the parts you play: the hands 'R' and 'L', and a song's other instruments ('M', 'M2'...)
     range: { lo: 48, hi: 84 },
     held: new Map(),   // midi -> 'good' | 'bad' | 'heard'  (keys held right now)
@@ -31,7 +32,10 @@
     baseSong: null,     // the song as read from its file (S.song is the version for the instrument)
     strumTimes: [],     // song times of recent strums (for the strum pattern's ticks)
     // (a part turned off is played for you: a song's other instruments always, a hand with "Play the other hand")
-    isActive: (n) => S.instrument === 'guitar' || S.play.has(n.hand || 'R'),
+    // (a ghost note, left out by an easier level, is never yours to play)
+    isActive: (n) => !n.ghost && (S.instrument === 'guitar' || S.play.has(n.hand || 'R')),
+    // a ghost in a hand you play: faint and, unless "Hear ghosts" is on, silent
+    ghostMine: (n) => !!n.ghost && S.instrument === 'piano' && S.play.has(n.hand || 'R'),
     get currentStep() { return S.steps[S.stepIdx] || null; },
   };
   P.state = S; // handy for debugging in the console
@@ -39,6 +43,9 @@
   // ------------------------------------------------------------ settings persistence
   try { Object.assign(S.opts, JSON.parse(localStorage.getItem('keyfall.opts') || '{}')); } catch (e) {}
   if ((S.opts.optsV || 0) < 2) { S.opts.chords = true; S.opts.optsV = 2; } // chord names are on unless turned off since
+  if (S.opts.ghostVol == null) S.opts.ghostVol = S.opts.ghostSound ? 60 : 0; // (ghost notes were on/off before they had a volume)
+  delete S.opts.ghostSound;
+  S.opts.level = 'full'; // (the difficulty never carries over: Karambit always opens on the full song)
   if (S.opts.optsV < 3) { S.opts.bandVol = 100; S.opts.optsV = 3; } // (the band's slider is now the other instruments, against the main volume)
   S.opts.fit = false; // every song starts with the full keyboard
   S.instrument = S.opts.instrument === 'guitar' ? 'guitar' : 'piano';
@@ -56,7 +63,9 @@
     S.origSong = song;
     S.baseSong = transposed(song); // (in the key chosen for it, if one was)
     S.play = new Set(['R', 'L']); // (each song starts with both hands, its other instruments played for you)
+    S.hide = new Set();
     S.mode = 'listen'; // (each song opens in Listen, to hear it first)
+    S.opts.level = 'full'; // (the easier levels are for now: every song opens as the full song)
     try {
       setupSong(false);
     } catch (err) {
@@ -214,7 +223,8 @@
       capo: saved.capo != null ? saved.capo : (base.guitar && base.guitar.capo) || 0,
       frets: S.opts.gFrets || 22,
       view: saved.view || (base.chordOnly ? 'chords' : base.guitar && base.guitar.tab ? 'notes' : S.opts.gView || 'notes'), // a tab opens on its notes
-      pattern: saved.pattern || S.opts.gPatterns[beats] || P.Guitar.patternsFor(beats)[0].id,
+      // (a song with notes strums what its tab has, unless another pattern was picked for it)
+      pattern: saved.pattern || (!base.chordOnly && base.notes && base.notes.length ? 'tab' : S.opts.gPatterns[beats] || P.Guitar.patternsFor(beats)[0].id),
       fromFile: !!fileTuning,
     };
   }
@@ -229,7 +239,7 @@
     if ('tuning' in ch && !(S.baseSong.guitar && S.baseSong.guitar.tuning)) S.opts.gTuning = ch.tuning; // the usual tuning for songs that don't say
     if ('frets' in ch) S.opts.gFrets = ch.frets;
     if ('view' in ch) S.opts.gView = ch.view;
-    if ('pattern' in ch) { const b = P.GuitarView.beatAt(S, S.time).beats; S.opts.gPatterns[b] = ch.pattern; }
+    if ('pattern' in ch && ch.pattern !== 'tab') { const b = P.GuitarView.beatAt(S, S.time).beats; S.opts.gPatterns[b] = ch.pattern; }
     saveOpts();
     const wasPlaying = S.playing;
     try { setupSong(true); } catch (err) { showToast(esc(err.message), 6000); return; }
@@ -284,6 +294,7 @@
         const detected = S.chords;
         [S.song, S.musicKey] = saved;
         song = P.Guitar.prepare(base, S.gtr, 'chords', detected);
+        song.tabSong = notesVer; // (the tab at the top stays the real notes, with the chord names under it)
         if (!song.notes.length) {
           song = notesOnly();
           S.gtr.view = 'notes';
@@ -295,6 +306,7 @@
       splitGuitarHands(song.notes);
     }
     finishSong(song, base);
+    if (P.Difficulty) P.Difficulty.mark(song, S.instrument === 'piano' ? S.opts.level : 'full');
     S.song = song;
     S.musicKey = P.songKey(song); // the key the music is in (C major...), for the chord numbers
     // with a capo, chord names are the shapes held behind it, so their numbers count from the key of the shapes
@@ -354,6 +366,14 @@
     $('gBothBtn').setAttribute('aria-pressed', String(!!S.opts.gHearBoth));
     for (const b of $('gHandSeg').children) { const on = b.dataset.v === (S.opts.gHand === 'L' ? 'L' : 'R'); b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
     $('gtrBtn').hidden = !gtr;
+    $('levelWrap').hidden = gtr;
+    const lv = S.opts.level || 'full';
+    $('levelLbl').textContent = { full: 'Full song', hard: 'Hard', medium: 'Medium', easy: 'Easy' }[lv];
+    for (const b of $('levelPop').querySelectorAll('[data-level]')) b.classList.toggle('on', b.dataset.level === lv);
+    $('ghostVol').value = S.opts.ghostVol || 0;
+    $('ghostVolOut').textContent = S.opts.ghostVol ? S.opts.ghostVol + '%' : 'Off';
+    $('levelSave').disabled = lv === 'full' || !S.song;
+    $('levelSave').title = lv === 'full' ? 'Pick Hard, Medium or Easy first: then this saves that version as a song of its own, without the ghost notes' : 'Save this easier version as a song of its own, without the ghost notes: check it over in the note editor, then play it or make a video of it like any other song';
     fillParts();
     if (!P.Input.mic.on) $('micBtn').title = gtr ? 'Listen to your guitar (choose the input with the arrow)' : 'Listen to your piano (choose the microphone with the arrow)';
     $('fitLbl').textContent = gtr ? 'Fit frets' : 'Fit keys';
@@ -405,6 +425,7 @@
   }
 
   // ------------------------------------------------------------ microphone / plugged-in guitar
+  let midiSeen = new Set(); // (MIDI inputs connected so far: a new one turns the mic off)
   async function startMic() {
     await P.Input.enableMic({ deviceId: S.opts.micDevice, channel: S.opts.micChannel });
     $('micLbl').textContent = 'Listening';
@@ -444,7 +465,10 @@
   const scaleMin = () => (S.instrument === 'guitar' ? 0.7 : SCALE_MIN);
   const sheetScaleNow = () => Math.max(scaleMin(), Math.min(SCALE_MAX, S.opts[scaleKey()] || 1));
   // the tab strip's height: alphaTab's drawing of the file's tab, or Karambit's own
-  const tabNat = () => (!$('atStrip').hidden && P.AtStrip.ready ? P.AtStrip.naturalHeight() : P.TabStrip.naturalHeight(S));
+  // (in the chords view the file's tab gets a row of chord names under it)
+  const CHORD_LANE = 30;
+  const chordLane = () => !!(S.instrument === 'guitar' && S.gtr && S.gtr.view === 'chords' && S.song && S.song.tabSong);
+  const tabNat = () => (!$('atStrip').hidden && P.AtStrip.ready ? P.AtStrip.naturalHeight() + (chordLane() ? CHORD_LANE : 0) : P.TabStrip.naturalHeight(S));
   function sizeSheet() {
     const wrap = $('sheetWrap'), bar = $('sheetBar');
     const on = !!(S.opts.sheet && S.song);
@@ -538,7 +562,7 @@
     // puts them, else Karambit's simple tab (the notes moved to another tuning or capo, chord sheets, MIDI)
     const full = tab && S.song && S.opts.sheet && P.AtStrip.applies(S);
     $('atStrip').hidden = !full || !P.AtStrip.ready;
-    $('tabStrip').hidden = !tab || (full && P.AtStrip.ready);
+    $('tabStrip').hidden = !tab || (full && P.AtStrip.ready && !chordLane());
     sizeSheet();
     $('sheetMsg').textContent = '';
     if (tab && full) {
@@ -549,7 +573,7 @@
       host.style.visibility = '';
       const still = S.instrument === 'guitar' && P.AtStrip.applies(S);
       host.hidden = !(ok && still);
-      $('tabStrip').hidden = ok && still;
+      $('tabStrip').hidden = ok && still && !chordLane();
       sizeSheet();
     }
     if (!S.song || !S.opts.sheet || tab) return; // Karambit's own tab strip is drawn every frame
@@ -585,6 +609,19 @@
     S.range = { lo, hi };
   }
 
+  const PC_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const PC_FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+  function powerChord(notes, flats) {
+    if (notes.length < 2) return null;
+    const pcs = [...new Set(notes.map((n) => n.midi % 12))];
+    const root = Math.min(...notes.map((n) => n.midi)) % 12;
+    // (root and 5th, or a bare octave: a riff in octaves is played over with its power chord)
+    const octave = pcs.length === 1 && new Set(notes.map((n) => n.midi)).size > 1;
+    if (!octave && (pcs.length !== 2 || !pcs.includes((root + 7) % 12))) return null;
+    const name = (flats ? PC_FLAT : PC_SHARP)[root];
+    return { symbol: name + '5', full: name + ' power chord', rootPc: root, sym: '5', bassPc: root };
+  }
+
   // All notes sounding at time t (just started or still held), named as a chord if they form one.
   // hand: only that hand's notes ('L' or 'R'), or both when left out.
   function chordAt(t, hand) {
@@ -593,6 +630,8 @@
     const key = S.musicKey;
     let chord = P.chordName(notes, key && key.fifths < 0);
     if (chord && key && key.fifths >= 0 && /^♭/.test(P.romanFor(chord, key))) chord = P.chordName(notes, true);
+    // on the guitar, a power chord (only the root and its 5th, often doubled an octave up, or an octave) is a chord too: B5
+    if (!chord && S.instrument === 'guitar') chord = powerChord(notes, key && key.fifths < 0);
     return chord ? { chord, midis: [...new Set(notes.map((n) => n.midi))], hands: new Set(notes.map((n) => n.hand)), time: t } : null;
   }
 
@@ -609,14 +648,17 @@
     const notes = S.song.notes;
     const twoHands = notes.some((n) => n.hand === 'L') && notes.some((n) => n.hand === 'R');
     const changes = (hand, keep, side) => {
-      let lastSym = null, lastT = -1;
+      let lastSym = null, lastT = -1, lastPcs = null;
       for (const n of notes) {
         if (hand ? n.hand !== hand : P.isMelody(n.hand)) continue;
         if (n.start - lastT < 0.04) continue;
         lastT = n.start;
         const c = chordAt(n.start, hand);
+        // (a power chord made of the chord just before's own notes goes on with that chord: C and G in a C chord)
+        if (c && c.chord.sym === '5' && lastPcs && c.midis.every((m) => lastPcs.has(m % 12))) continue;
         const sym = c ? c.chord.symbol : null;
         if (c && sym !== lastSym && keep(c)) S.chords.push({ ...c, side, numeral: P.romanFor(c.chord, S.musicKey) });
+        if (c) lastPcs = c.chord.sym === '5' ? null : new Set(c.midis.map((m) => m % 12));
         lastSym = sym;
       }
     };
@@ -948,6 +990,25 @@
   // ------------------------------------------------------------ main loop
   let last = performance.now();
   const sheetLine = document.querySelector('#sheetWrap .playhead');
+  // The red dot beside Speed flashes on every beat while the song plays (a bit bigger on beat 1)
+  const dot = $('beatDot');
+  let dotWas = '';
+  function beatDot() {
+    let glow = 0, big = false;
+    if (S.song && S.playing && !S.waiting && S.time >= 0) {
+      const b = P.GuitarView.beatAt(S, S.time), frac = b.beat - Math.floor(b.beat);
+      glow = Math.exp(-frac * 7);
+      big = Math.floor(b.beat) === 0;
+    }
+    const css = glow < 0.02 ? '' : (0.18 + 0.82 * glow).toFixed(2) + '|' + (big ? 1.35 : 1) + '|' + (glow * 8 * (big ? 1.4 : 1)).toFixed(1);
+    if (css === dotWas) return;
+    dotWas = css;
+    if (!css) { dot.style.opacity = dot.style.transform = dot.style.boxShadow = ''; return; }
+    const [o, sc, bl] = css.split('|');
+    dot.style.opacity = o;
+    dot.style.transform = 'scale(' + sc + ')';
+    dot.style.boxShadow = '0 0 ' + bl + 'px ' + (bl / 3).toFixed(1) + 'px rgba(255,77,77,0.8)';
+  }
   function frame(now) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
@@ -957,8 +1018,10 @@
     if (S.opts.sheet && S.song && !S.opts.sheetMin) {
       const wrap = $('sheetWrap');
       if (S.instrument === 'guitar') {
-        if (!$('atStrip').hidden && P.AtStrip.ready) P.AtStrip.draw(S, wrap.clientWidth * 0.3, sheetScaleNow(), sheetLine);
-        else {
+        if (!$('atStrip').hidden && P.AtStrip.ready) {
+          P.AtStrip.draw(S, wrap.clientWidth * 0.3, sheetScaleNow(), sheetLine);
+          if (chordLane()) P.TabStrip.drawLane(S, wrap.clientWidth * 0.3, sheetScaleNow(), P.AtStrip.naturalHeight(), CHORD_LANE);
+        } else {
           P.TabStrip.draw(S, wrap.clientWidth * 0.3, sheetScaleNow()); // (evenly spaced in time: already smooth)
           if (sheetLine.style.transform) sheetLine.style.transform = '';
         }
@@ -968,6 +1031,7 @@
     if (P.ScorePage.open) P.ScorePage.frame(false);
     updateHud();
     checkBpm();
+    beatDot();
     requestAnimationFrame(frame);
   }
 
@@ -986,7 +1050,10 @@
     while (S.audioCursor < notes.length && notes[S.audioCursor].start < next) {
       const n = notes[S.audioCursor++];
       // (in Listen, a Guitar Pro file's band plays your part itself)
-      if (!strumming && (S.mode === 'listen' ? !band : !S.isActive(n) && (S.opts.other || P.isMelody(n.hand) || !(S.play.has('R') || S.play.has('L'))))) P.Synth.play(n.midi, pedalDur(n) / S.tempo, n.vel);
+      const ghost = S.ghostMine(n);
+      const sound = S.hide.has(n.hand) ? false : ghost ? S.opts.ghostVol > 0
+        : S.mode === 'listen' ? !band : !S.isActive(n) && (S.opts.other || P.isMelody(n.hand) || !(S.play.has('R') || S.play.has('L')));
+      if (!strumming && sound) P.Synth.play(n.midi, pedalDur(n) / S.tempo, ghost ? Math.max(1, Math.round((n.vel || 80) * S.opts.ghostVol / 100)) : n.vel);
       if (S.mode === 'listen') n.hit = true;
     }
     // the other hand (a piano piece on the guitar), when "Hear both" is on
@@ -1015,15 +1082,28 @@
       S.finished = true;
       updateButtons();
       showToast(finishMessage());
+      if (S.mode !== 'listen' && P.SkillPath) {
+        const { hits, wrong, missed } = S.stats, total = hits + wrong + missed;
+        if (total) P.SkillPath.record(S.songKey, Math.round((hits / total) * 100));
+      }
     }
   }
 
   // Play the strum pattern's strums that fall between song times a and b
   function strumBetween(a, b) {
     const list = S.song.chordList;
+    // "as written": the tab's own notes, just as they are
+    const tab = S.song.tabSong;
+    if (S.gtr.pattern === 'tab' && tab) {
+      const ns = tab.notes;
+      let lo = 0, hi = ns.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (ns[mid].start < a) lo = mid + 1; else hi = mid; }
+      for (let i = lo; i < ns.length && ns[i].start < b; i++) P.Synth.play(ns[i].midi, ns[i].dur / S.tempo, ns[i].vel || 80);
+      return;
+    }
     const barA = P.GuitarView.beatAt(S, a), barB = P.GuitarView.beatAt(S, b);
-    const pat = P.Guitar.patternsFor(barB.beats).find((p) => p.id === S.gtr.pattern) || P.Guitar.patternsFor(barB.beats)[0];
     for (const bar of barA.barStart === barB.barStart ? [barB] : [barA, barB]) {
+      const pat = P.GuitarView.patternAt(S, bar);
       const bl = bar.barLen / bar.beats;
       pat.hits.forEach(([pos, dir], k) => {
         const h = bar.barStart + pos * bl;
@@ -1110,8 +1190,9 @@
       : 'Practise one part on repeat: press at the start of the part, then at its end';
     fillPartButtons();
     for (const btn of $('handsSeg').children) {
-      const on = S.play.has(btn.dataset.v);
+      const on = S.play.has(btn.dataset.v), hid = S.hide.has(btn.dataset.v);
       btn.classList.toggle('on', on);
+      btn.classList.toggle('hid', hid);
       btn.setAttribute('aria-pressed', on);
     }
     for (const [id, v] of [['modeSeg', S.mode]]) {
@@ -1123,6 +1204,12 @@
   }
 
   // The song's parts, for the part buttons: the hands it has, then its other instruments
+  // The song as it's shown: without the parts hidden completely (for videos and exports)
+  function shownSong() {
+    if (!S.song || !S.hide.size) return S.song;
+    const notes = S.song.notes.filter((n) => !S.hide.has(n.hand));
+    return { ...S.song, notes: notes.length ? notes : S.song.notes };
+  }
   function songParts() {
     const b = S.baseSong;
     if (!b || !b.notes || b.chordOnly) return [];
@@ -1146,7 +1233,7 @@
     if (sig === partsShown) return;
     partsShown = sig;
     const one = parts.length < 2;
-    $('handsSeg').innerHTML = parts.map((p) => `<button data-v="${p.id}" aria-pressed="true" title="${esc(p.title)}. On: you play it. Off: Karambit plays it for you and its staff leaves the sheet music"${one ? ' disabled' : ''}>` +
+    $('handsSeg').innerHTML = parts.map((p) => `<button data-v="${p.id}" aria-pressed="true" title="${esc(p.title)}. On: you play it. Off: Karambit plays it for you and its staff leaves the sheet music${p.cls ? '' : '. Click once more to hide it completely (not shown, not heard, not in videos)'}"${one ? ' disabled' : ''}>` +
       `<i class="dot${p.cls ? ' ' + p.cls : ''}"${p.color ? ` style="background:${p.color}"` : ''}></i>${esc(p.label)}</button>`).join('');
   }
 
@@ -1206,6 +1293,11 @@
     $('libClose').hidden = !S.song;
     if (show) {
       if (S.playing) togglePlay();
+      if (S.opts.level && S.opts.level !== 'full') { // leaving the song puts it back to the full song
+        S.opts.level = 'full';
+        if (S.song && S.instrument === 'piano') { P.Difficulty.mark(S.song, 'full'); rebuildSteps(); seekTo(S.time); }
+        applyInstrumentUI();
+      }
       renderLibrary();
     }
   }
@@ -1313,6 +1405,7 @@
       list.innerHTML = keys.map((l) => `
         <div class="lib-group"><div class="lib-letter-col"><div class="lib-letter">${l}</div></div><div class="lib-group-rows">${groups.get(l).map(row).join('')}</div></div>`).join('');
     }
+    if (P.SkillPath && !gtr && !create) P.SkillPath.render($('libSkill'), songs);
     $('libDemos').innerHTML = Object.entries(gtr ? P.Guitar.demos : P.demos).map(([key, d]) => `
       <div class="lib-row" data-demo="${key}">
         ${gtr && /chord/i.test(d.title) ? '<span class="badge gtr chords">Chords</span>' : `<span class="badge${gtr ? ' gtr' : ''}">${gtr ? 'Tab' : 'Sheet music'}</span>`}
@@ -1551,6 +1644,9 @@
         const gtr = S.instrument === 'guitar';
         const d = (gtr ? P.Guitar.demos : P.demos)[row.dataset.demo];
         await loadSong(d.load(), d.title, (gtr ? 'gdemo:' : 'demo:') + row.dataset.demo, S.instrument);
+      } else if (row.dataset.piece) {
+        const { song, title } = await P.SkillPath.loadPiece(row.dataset.piece);
+        await loadSong(song, title, 'piece:' + row.dataset.piece, 'piano');
       } else if (row.dataset.id) {
         const { entry, song } = await P.Library.open(row.dataset.id);
         await loadSong(song, entry.title, 'lib:' + entry.id, entry.instrument || 'piano');
@@ -1922,10 +2018,14 @@
       if (!b) return;
       const id = b.dataset.v;
       const parts = songParts().map((p) => p.id);
+      const hand = id === 'R' || id === 'L';
       if (S.play.has(id)) {
         if (!parts.some((p) => p !== id && S.play.has(p))) { showToast('Keep at least one part on: that’s the one you play.', 3000); return; }
         S.play.delete(id);
-      } else S.play.add(id);
+      } else if (!hand && !S.hide.has(id)) { // (another instrument goes on to hidden: gone from view, sound and videos)
+        S.hide.add(id);
+        showToast(esc(b.title.split('.')[0]) + ' is hidden: not shown, not heard, and left out of videos. Click it again to play it yourself.', 4500);
+      } else { S.hide.delete(id); S.play.add(id); }
       if (S.song) { rebuildSteps(); seekTo(S.time); }
       updateButtons();
       loadSheet();
@@ -2058,6 +2158,57 @@
         ? 'Sustain pedal on: notes ring on after the key comes up, ' + (S.song ? (marked ? 'following the pedal marks in this song.' : 'lifting at each change of chord and each bar (this song has no pedal marks).') : 'following the song\'s pedal marks, or lifting at each chord change.')
         : 'Sustain pedal off.', 5000);
     };
+    // Difficulty menu: the level, and how loud the ghost notes play (off unless turned up)
+    const levelPop = $('levelPop');
+    const closeLevel = () => { levelPop.hidden = true; $('levelBtn').setAttribute('aria-expanded', 'false'); };
+    $('levelBtn').onclick = (e) => {
+      e.stopPropagation();
+      levelPop.hidden = !levelPop.hidden;
+      $('levelBtn').setAttribute('aria-expanded', String(!levelPop.hidden));
+      $('levelBtn').blur();
+    };
+    document.addEventListener('pointerdown', (e) => { if (!levelPop.hidden && !$('levelWrap').contains(e.target)) closeLevel(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !levelPop.hidden) closeLevel(); });
+    levelPop.onclick = (e) => {
+      const b = e.target.closest('[data-level]');
+      if (!b) return;
+      S.opts.level = b.dataset.level;
+      saveOpts();
+      if (S.song && S.instrument === 'piano') {
+        const n = P.Difficulty.mark(S.song, S.opts.level);
+        rebuildSteps();
+        seekTo(S.time);
+        showToast(S.opts.level === 'full' ? 'Full song: every note is yours to play.'
+          : ({ hard: 'Hard', medium: 'Medium', easy: 'Easy' }[S.opts.level]) + ': ' + n + ' notes are ghosts now (the faint outlines). You don’t have to play them' + (S.opts.ghostVol ? ', and Karambit plays them for you.' : '. Turn up Ghost notes in this menu to hear them.'), 5000);
+      }
+      applyInstrumentUI();
+      closeLevel();
+    };
+    // Save the Easy / Medium version as a song of its own (no ghost notes), and open it in the note editor to check
+    $('levelSave').onclick = async () => {
+      closeLevel();
+      if (!S.song || !S.opts.level || S.opts.level === 'full') return;
+      const name = { hard: 'Hard', medium: 'Medium', easy: 'Easy' }[S.opts.level];
+      const title = (S.song.title || 'Song').replace(/\s*\((Easy|Medium|Hard)\)$/, '') + ' (' + name + ')';
+      try {
+        const bytes = P.NoteEditor.songMidi(S.song, title, (n) => !n.ghost);
+        const { entry } = await P.Library.add(new File([bytes], title.replace(/[\\/:*?"<>|]/g, ' ') + '.mid'), { buf: bytes.buffer, title, custom: true });
+        await P.Library.rename(entry.id, title);
+        const { song } = await P.Library.open(entry.id);
+        await loadSong(song, title, 'lib:' + entry.id, 'piano');
+        await P.NoteEditor.open({ fromSong: true });
+        showToast('Saved "' + esc(title) + '" to your songs, without the ghost notes. Check it over here in the editor: add back anything that sounds too bare. Then make its video like any other song.', 9000);
+      } catch (err) {
+        console.error(err);
+        showToast('Couldn’t save the ' + name + ' version: ' + esc(err.message || String(err)));
+      }
+    };
+    $('ghostVol').oninput = () => {
+      S.opts.ghostVol = Number($('ghostVol').value);
+      saveOpts();
+      applyInstrumentUI();
+    };
+    $('ghostVol').addEventListener('keydown', (e) => e.stopPropagation()); // (arrow keys change the volume, not the song)
     $('gBothBtn').onclick = () => {
       S.opts.gHearBoth = !S.opts.gHearBoth;
       saveOpts();
@@ -2217,6 +2368,15 @@
     midiStatus(names, err) {
       $('midiStatus').textContent = names ? 'MIDI: ' + names : '';
       $('midiStatus').title = err || '';
+      // A MIDI keyboard that has just been connected is heard directly, so the piano's mic goes off (it would hear
+      // the speakers too). Turning the mic back on afterwards is up to you: it stays on until another one connects.
+      const now = names ? names.split(', ') : [];
+      const fresh = now.filter((n) => !midiSeen.has(n));
+      midiSeen = new Set(now);
+      if (fresh.length && P.Input.mic.on && S.instrument === 'piano') {
+        stopMic();
+        showToast('MIDI keyboard found: ' + esc(fresh.join(', ')) + '. The mic is off now, since the keyboard is heard directly. Press Mic to turn it back on.', 6000);
+      }
     },
     octave(base) { showToast('Computer keys now start at ' + P.noteName(base), 1500); },
   });
@@ -2241,7 +2401,7 @@
     else P.Input.pollMic(micTargets(), performance.now() / 1000, S.range);
   }, 25);
   showLibrary(true);
-  P.app = { renderLibrary, showLibrary, loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, setSheetMin, sizeSheet, state: S, saveOpts,
+  P.app = { shownSong, renderLibrary, showLibrary, loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, setSheetMin, sizeSheet, state: S, saveOpts,
     chordNeed, setGuitar, setInstrument, partList, startMic, stopMic, applyMonitor, esc, setPart, startCalibration, pedalDur, setTranspose, refreshParts };
   if (P.LyricsEditor) P.LyricsEditor.wire();
   else window.addEventListener('DOMContentLoaded', () => P.LyricsEditor && P.LyricsEditor.wire());

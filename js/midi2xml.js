@@ -602,11 +602,16 @@
     // (g: the place in song.staffMap, in the order drawn: the other instruments first, then the piano's staves)
     const outStaff = (si) => (si >= 2 ? si - 2 : nm + (twoStaves ? si : 0));
     const siOfStaff = (g) => (g < nm ? g + 2 : twoStaves ? (g - nm === 1 ? 1 : 0) : staves[0].length ? 0 : 1);
+    // (a word saved with the staff it was under: that hand's or instrument's staff, if it has notes)
+    const lyricStaff = (hand) => {
+      const si = hand === 'R' ? 0 : hand === 'L' ? 1 : melStaff.has(hand) ? melStaff.get(hand) - 1 : null;
+      return si != null && staves[si] && staves[si].length ? si : null;
+    };
     const input = lyricItems
       // (q is stored rounded, so 1⅔ comes back as 1.6667: every note starts on a whole unit, so round to it)
       ? lyricItems.filter((it) => ms[it.mi]).map((it) => ({ u: Math.round(ms[it.mi].start + it.q * D), si: siOfStaff(it.g || 0), exact: true,
           text: it.text, joinNext: !!it.joinNext, color: it.color || null, brk: !!it.brk }))
-      : (lyrics || []).filter((y) => y.tick != null).map((y) => ({ u: toU(y.tick), si: null, text: y.text, joinNext: !!y.joinNext, color: null, brk: !!y.brk }));
+      : (lyrics || []).filter((y) => y.tick != null).map((y) => ({ u: toU(y.tick), si: lyricStaff(y.hand), text: y.text, joinNext: !!y.joinNext, color: y.color || null, brk: !!y.brk }));
     const restLyrics = placeLyrics(input, staffVoices, staves, ms);
     const items = input.map((it) => {
       const mi = measureAt(ms, it.on);
@@ -663,8 +668,8 @@
         const staff = melody ? 1 : twoStaves ? si + 1 : 1;
         const vBase = si === 1 ? 5 : 1;
         const capo = tab ? tab.capo || 0 : 0;
-        const second = voiceXml(m, voices[1], ptrs[si][1], vBase + 1, staff, { fifths: key.fifths, optional: true, hiddenRests: true, stem: 'down', capo, grid: melody ? si + 1 : null });
-        const first = voiceXml(m, voices[0], ptrs[si][0], vBase, staff, { fifths: key.fifths, stem: second ? 'up' : null, restLyrics: restLyrics[si], capo, grid: melody ? si + 1 : null });
+        const second = voiceXml(m, voices[1], ptrs[si][1], vBase + 1, staff, { fifths: key.fifths, optional: true, hiddenRests: true, stem: 'down', capo, grid: si + 1 });
+        const first = voiceXml(m, voices[0], ptrs[si][0], vBase, staff, { fifths: key.fifths, stem: second ? 'up' : null, restLyrics: restLyrics[si], capo, grid: si + 1 });
         parts.push(first);
         if (second) parts.push(second);
       });

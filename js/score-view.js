@@ -37,8 +37,10 @@
   // Karambit's own tab, written from the notes on the fretboard (a piano piece's chosen hand, or a tab moved to
   // another tuning), with their rhythm. Its bars are the song's bars in the order they're played.
   function ownTab(S) {
-    if (S.instrument !== 'guitar' || !S.gtr || S.gtr.view !== 'notes' || !S.song || fileTabFits(S)) return null;
-    const song = S.song;
+    if (S.instrument !== 'guitar' || !S.gtr || !S.song || fileTabFits(S)) return null;
+    // (the chords view: the tab of the notes themselves, kept with the song)
+    const song = S.gtr.view === 'notes' ? S.song : S.gtr.view === 'chords' ? S.song.tabSong : null;
+    if (!song) return null;
     if (song._ownTab !== undefined) return song._ownTab;
     song._ownTab = null;
     const ms = S.baseSong.measures;
@@ -754,7 +756,8 @@
   P.AtStrip = {
     // The file's own tab can be shown when the notes are where the file puts them (its tuning and capo)
     applies(st) {
-      if (st.instrument !== 'guitar' || !st.gtr || st.gtr.view !== 'notes' || !st.baseSong || st.baseSong.chordOnly) return false;
+      if (st.instrument !== 'guitar' || !st.gtr || !st.baseSong || st.baseSong.chordOnly) return false;
+      if (st.gtr.view !== 'notes' && !(st.gtr.view === 'chords' && st.song && st.song.tabSong)) return false;
       // the file's own tab when it fits this tuning, else Karambit's
       const src = sourceOf(st);
       return !!(src && src.kind === 'score' && (src.measures || fileTabFits(st)));

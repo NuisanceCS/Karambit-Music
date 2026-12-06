@@ -13,11 +13,11 @@
     classic: { name: 'Classic', s: {} },
     neon: {
       name: 'Neon',
-      s: { right: '#22e3ff', left: '#ff3fd2', melody: '#c4ff4d', bg: 'gradient', bg1: '#07021a', bg2: '#170b33', shape: 'pill', outline: false, noteGlow: 75, keyGlow: 170, sparks: 40, lanes: false, bars: false, keyShade: 55, vignette: true },
+      s: { right: '#22e3ff', left: '#ff3fd2', melody: '#c4ff4d', bg: 'gradient', bg1: '#07021a', bg2: '#170b33', shape: 'pill', outline: false, noteGlow: 75, keyGlow: 170, sparks: 40, lanes: false, bars: false, keyShade: 35, vignette: true },
     },
     ember: {
       name: 'Ember',
-      s: { right: '#ffb347', left: '#ff5a3c', melody: '#ffe9a8', bg: 'gradient', bg1: '#0d0604', bg2: '#2b0f07', shaded: true, outline: false, noteGlow: 40, keyGlow: 140, sparks: 85, lanes: false, keyShade: 55, vignette: true },
+      s: { right: '#ffb347', left: '#ff5a3c', melody: '#ffe9a8', bg: 'gradient', bg1: '#0d0604', bg2: '#2b0f07', shaded: true, outline: false, noteGlow: 40, keyGlow: 140, sparks: 85, lanes: false, keyShade: 35, vignette: true },
     },
     sea: {
       name: 'Deep sea',
@@ -25,7 +25,7 @@
     },
     spectrum: {
       name: 'Spectrum',
-      s: { colorMode: 'rainbow', bg: 'solid', bg1: '#0a0b0f', shaded: true, outline: false, noteGlow: 45, keyGlow: 130, sparks: 30, lanes: false, bars: false, keyShade: 55 },
+      s: { colorMode: 'rainbow', bg: 'solid', bg1: '#0a0b0f', shaded: true, outline: false, noteGlow: 45, keyGlow: 130, sparks: 30, lanes: false, bars: false, keyShade: 35 },
     },
     paper: {
       name: 'Paper',
@@ -33,7 +33,7 @@
     },
     ivory: {
       name: 'Ivory',
-      s: { colorMode: 'single', single: '#ece6d8', bg: 'solid', bg1: '#0d0d0f', shape: 'square', outline: false, noteGlow: 20, keyGlow: 80, lanes: false, bars: false, keyShade: 55, vignette: true },
+      s: { colorMode: 'single', single: '#ece6d8', bg: 'solid', bg1: '#0d0d0f', shape: 'square', outline: false, noteGlow: 20, keyGlow: 80, lanes: false, bars: false, keyShade: 35, vignette: true },
     },
   };
   const presetStyle = (k) => Object.assign({}, P.Renderer.CLASSIC, PRESETS[k].s, { image: null });
@@ -42,11 +42,13 @@
   function loadStyle() {
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem('karambit.videoStyle') || '{}'); } catch (e) {}
-    if (saved.keys === 'dark' && saved.keyShade == null) saved.keyShade = 55; // (was a light / dark switch)
+    if (saved.keys === 'dark' && saved.keyShade == null) saved.keyShade = 35; // (was a light / dark switch)
     delete saved.keys;
     style = Object.assign(presetStyle('classic'), { preset: 'classic' }, saved, { image: null });
     if (style.preset !== 'custom' && !PRESETS[style.preset]) style.preset = 'classic';
     if (!saved.melody && PRESETS[style.preset]) style.melody = presetStyle(style.preset).melody; // (saved before there was one)
+    // (the looks' keys were darker once: a look still as it came takes its keys as they are now)
+    if (PRESETS[style.preset] && style.keyShade > 35) style.keyShade = presetStyle(style.preset).keyShade;
   }
   const saveStyle = () => {
     const { image, ...plain } = style;
@@ -62,7 +64,7 @@
     const r = s.shape === 'pill' ? '6px' : s.shape === 'square' ? '1px' : '3px';
     const bars = [[16, 14, 22], [44, 6, 30], [70, 20, 16]].map(([x, y, h], i) =>
       `<i style="left:${x}%;top:${y}px;height:${h}px;background:${cols[i]};border-radius:${r};${s.noteGlow ? `box-shadow:0 0 ${Math.round(s.noteGlow / 9)}px ${cols[i]};` : ''}"></i>`).join('');
-    const keys = `<b style="background:${P.Renderer.keyColors(s.keyShade).white}"></b>`;
+    const keys = `<b style="background:${P.Renderer.keyColors(s.keyShade, s.keyWhite, s.keyBlack).white}"></b>`;
     return `<span class="vs-sw" style="background:${bg}">${bars}${keys}</span>`;
   }
   function renderPresets() {
@@ -72,8 +74,12 @@
   }
 
   // ---------------------------------------------------------------- style controls
-  const SEGS = [['vsColorMode', 'colorMode'], ['vsBg', 'bg'], ['vsShape', 'shape']];
-  const COLS = [['vsRight', 'right'], ['vsLeft', 'left'], ['vsMelody', 'melody'], ['vsSingle', 'single'], ['vsBg1', 'bg1'], ['vsBg2', 'bg2']];
+  const SEGS = [['vsColorMode', 'colorMode'], ['vsBg', 'bg'], ['vsShape', 'shape'], ['vsKeyType', 'keyType']];
+  const COLS = [['vsRight', 'right'], ['vsLeft', 'left'], ['vsMelody', 'melody'], ['vsSingle', 'single'], ['vsBg1', 'bg1'], ['vsBg2', 'bg2'], ['vsKeyWhite', 'keyWhite'], ['vsKeyBlack', 'keyBlack']];
+  // The old piano's own key colours: picking it (or leaving it) brings them (or the usual ones) along, unless
+  // the keys were given colours of their own
+  const KEYS_USUAL = { keyWhite: '#f4f4f1', keyBlack: '#1a1c22' }, KEYS_OLD = { keyWhite: '#efe4c6', keyBlack: '#2a1d15' };
+  const sameKeys = (a, b) => a.keyWhite.toLowerCase() === b.keyWhite.toLowerCase() && a.keyBlack.toLowerCase() === b.keyBlack.toLowerCase();
   const SLIDERS = [['vsNoteGlow', 'noteGlow'], ['vsKeyGlow', 'keyGlow'], ['vsSparks', 'sparks'], ['vsKeyShade', 'keyShade'], ['vsDim', 'dim']];
   const CHECKS = [['vsShaded', 'shaded'], ['vsOutline', 'outline'], ['vsLanes', 'lanes'], ['vsBars', 'bars'], ['vsVignette', 'vignette']];
 
@@ -294,7 +300,7 @@
     const slow = setTimeout(() => { if (seq === buildSeq) $('vsLoading').hidden = false; }, 200);
     try {
       const plan = V().plan(S.song, S.tempo, opts().intro);
-      const f = await V().makeFrames({ ...cfgNow(), W: sz.W, H: sz.H, song: S.song, pl: plan, chordList: S.chords, logoSrc: V().logoSrc() });
+      const f = await V().makeFrames({ ...cfgNow(), W: sz.W, H: sz.H, song: P.app.shownSong(), pl: plan, chordList: S.chords, logoSrc: V().logoSrc() });
       if (seq !== buildSeq) return;
       frames = f;
       pl = plan;
@@ -318,7 +324,7 @@
 
   // Where the preview opens: a fifth of the way into the music, with plenty of notes on screen
   function startSpot() {
-    const S = P.state, song = S.song;
+    const S = P.state, song = P.app.shownSong(); // (without any part hidden completely)
     const tSong = Math.max(pl.first + 0.6 * pl.tempo, pl.first + 0.2 * (song.duration - pl.first));
     return Math.min(pl.musicEnd, pl.hold + (tSong - pl.tStart) / pl.tempo);
   }
@@ -672,6 +678,11 @@
         const b = e.target.closest('button');
         if (!b) return;
         if (key === 'bg' && b.dataset.v === 'picture' && !style.image) { $('vsPicFile').click(); return; } // (picked first)
+        if (key === 'keyType' && b.dataset.v !== style.keyType) {
+          const toOld = b.dataset.v === 'old', fromOld = style.keyType === 'old';
+          if (toOld && sameKeys(style, KEYS_USUAL)) { changed({ keyType: 'old', ...KEYS_OLD }); return; }
+          if (fromOld && sameKeys(style, KEYS_OLD)) { changed({ keyType: b.dataset.v, ...KEYS_USUAL }); return; }
+        }
         changed({ [key]: b.dataset.v });
       };
     }

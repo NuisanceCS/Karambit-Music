@@ -19,6 +19,7 @@
   "build": {
     "appId": "com.karambit.app",
     "productName": "Karambit",
+    "electronLanguages": ["en", "en-US", "es", "es-419"],
     "directories": {
       "output": "dist"
     },
@@ -29,6 +30,7 @@
       "lib/**",
       "img/**",
       "samples/**",
+      "songs/**",
       "desktop/**",
       "package.json"
     ],

@@ -140,7 +140,64 @@
   const BLACK = new Set([1, 3, 6, 8, 10]);
   // A small keyboard with the given keys lit (the root darker). Shows from the C or F at/below `from`
   // far enough to fit `to`.
-  function keys(midis, root, from, to) {
+  // ---------------------------------------------------------------- fingering
+  // Which finger plays each note of a chord (1 thumb ... 5 little finger), the way piano method books teach it:
+  // the outside notes take the thumb and the little finger, and the finger next to the little finger depends on
+  // the gap beside it (a 4th or more takes finger 2 in a triad; a step takes finger 4 in a seventh chord).
+  // Only close chords (3 or 4 notes, within an octave): wider ones are played many ways.
+  let fingerHand = localStorage.getItem('keyfall.thFingers') ?? 'R'; // 'R', 'L' or '' (off)
+  function fingersFor(midis, hand) {
+    const m = [...new Set(midis)].sort((a, b) => a - b);
+    if (!hand || m.length < 2 || m.length > 4 || m[m.length - 1] - m[0] > 12) return null;
+    let f;
+    if (m.length === 2) f = [1, m[1] - m[0] >= 7 ? 5 : m[1] - m[0] >= 5 ? 4 : 3];
+    else if (m.length === 3) f = [1, m[2] - m[1] >= 5 ? 2 : 3, 5];
+    else f = [1, 2, m[3] - m[2] <= 2 ? 4 : 3, 5];
+    if (hand === 'L') { // mirrored: the little finger on the bottom note
+      const g = m.length === 2 ? f.slice().reverse()
+        : m.length === 3 ? [5, m[1] - m[0] >= 5 ? 2 : 3, 1]
+        : [5, m[1] - m[0] <= 2 ? 4 : 3, 2, 1];
+      f = g;
+    }
+    return new Map(m.map((x, i) => [x, f[i]]));
+  }
+  // The finger numbers on a hand, for the legend: the silhouette of a right hand seen from above, palm down,
+  // fingers pointing away (the left hand is its mirror image), with each finger's number just past its tip.
+  function handSvg(hand) {
+    const Lh = hand === 'L';
+    const X = (x) => (Lh ? 120 - x : x);
+    const f2 = (v) => Math.round(v * 10) / 10;
+    // [base x, base y, tip x, tip y, width at the base, width at the tip], thumb to little finger
+    const F = [[46, 118, 12, 84, 23, 15.5], [47, 80, 41, 22, 16.5, 13.5], [62.5, 76, 62, 10, 17, 14], [78, 80, 81, 18, 16, 13], [92, 90, 99, 44, 14, 11.5]];
+    const fingers = F.map(([bx, by, tx, ty, wb, wt]) => {
+      bx = X(bx); tx = X(tx);
+      const len = Math.hypot(tx - bx, ty - by), dx = (tx - bx) / len, dy = (ty - by) / len, nx = -dy, ny = dx;
+      const P = (x, y) => `${f2(x)} ${f2(y)}`;
+      const rb = wb / 2, rt = wt / 2, k = (4 / 3) * rt;
+      const d = `M${P(bx + nx * rb, by + ny * rb)} L${P(tx + nx * rt, ty + ny * rt)} C${P(tx + nx * rt + dx * k, ty + ny * rt + dy * k)} ${P(tx - nx * rt + dx * k, ty - ny * rt + dy * k)} ${P(tx - nx * rt, ty - ny * rt)} L${P(bx - nx * rb, by - ny * rb)} Z`;
+      return { d, num: [tx + dx * (rt + 9.5), ty + dy * (rt + 9.5)] };
+    });
+    const pts = [[38, 86], [42, 68, 95, 66, 99, 86], [100, 106], [100, 124, 93, 138, 87, 152], [47, 152], [44, 140, 38, 128, 35, 112]];
+    let back = `M${X(pts[0][0])} ${pts[0][1]}`;
+    for (const q of pts.slice(1)) back += q.length === 2 ? ` L${X(q[0])} ${q[1]}` : ` C${X(q[0])} ${q[1]} ${X(q[2])} ${q[3]} ${X(q[4])} ${q[5]}`;
+    back += ' Z';
+    const shapes = [back, ...fingers.map((f) => f.d)];
+    const gid = 'thHandFill' + hand;
+    let s = `<svg class="th-hand" viewBox="-10 -20 140 172" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs><linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="152"><stop offset="0.78" stop-color="#8b93a7"/><stop offset="1" stop-color="#8b93a7" stop-opacity="0"/></linearGradient></defs>`;
+    s += `<g fill="url(#${gid})">${shapes.map((d) => `<path d="${d}"/>`).join('')}</g>`;
+    s += fingers.map((f, i) => `<circle cx="${f2(f.num[0])}" cy="${f2(f.num[1])}" r="9" fill="#4f9dff"/><text x="${f2(f.num[0])}" y="${f2(f.num[1] + 4.6)}" text-anchor="middle" font-size="13.5" font-weight="700" fill="#fff">${i + 1}</text>`).join('');
+    return s + '</svg>';
+  }
+  // The bar above the chord cards: which hand's fingering to show, with the hand to read the numbers by
+  function fingerBar() {
+    if (G()) return '';
+    return `<div class="th-bar th-fbar"><span class="th-dim">Fingers:</span>
+      <div class="th-chips">${[['R', 'Right hand'], ['L', 'Left hand'], ['', 'Off']].map(([v, n]) => `<button data-fingers="${v}" class="${v === fingerHand ? 'on' : ''}">${n}</button>`).join('')}</div>
+      ${fingerHand ? `<span class="th-fleg">${handSvg(fingerHand)}<span class="th-dim th-small">1 is the thumb, 5 the little finger. The numbers on the keys say which finger presses each one.</span></span>` : ''}</div>`;
+  }
+
+  function keys(midis, root, from, to, fingers) {
     const g = G();
     if (g) return g.neckFor(midis, root);
     let lo = from - ((from % 12) >= 5 ? (from % 12) - 5 : from % 12);
@@ -156,6 +213,14 @@
     whites.forEach((m, i) => {
       if (m + 1 <= hi && BLACK.has((m + 1) % 12)) s += `<rect x="${(i + 1) * W - BW / 2 + 0.5}" y="0.5" width="${BW}" height="${BH}" rx="1.5" fill="${fill(m + 1) || '#1a1c22'}" stroke="#0e1016"/>`;
     });
+    // finger numbers: on the white keys near the front, on the black keys near their tip
+    if (fingers) for (const [m, f] of fingers) {
+      const blk = BLACK.has(m % 12);
+      const i = whites.indexOf(blk ? m - 1 : m);
+      if (i < 0) continue;
+      const cx = blk ? (i + 1) * W + 0.5 : i * W + W / 2, cy = blk ? BH - 6.5 : H - 8;
+      s += `<circle cx="${cx}" cy="${cy}" r="5.2" fill="#0e1016" stroke="#fff" stroke-width="0.8"/><text x="${cx}" y="${cy + 2.9}" text-anchor="middle" font-size="8" font-weight="700" fill="#fff">${f}</text>`;
+    }
     return s + '</svg>';
   }
 
@@ -316,7 +381,7 @@
     return `<button class="th-card" ${data(c.midis)} title="Play ${esc(c.symbol)}">
       ${extra}<span class="th-sym">${esc(c.symbol)}</span>
       <span class="th-notes">${c.names.map(esc).join(' ')}</span>
-      ${keys(c.midis, c.root, c.root, Math.max(...c.midis))}
+      ${keys(c.midis, c.root, c.root, Math.max(...c.midis), fingersFor(c.midis, fingerHand))}
     </button>`;
   }
 
@@ -379,7 +444,8 @@
           <div class="th-chips">${['all', ...ROOTS.map(nameOf)].map((r) => `<button data-root="${esc(r)}" class="${r === rootFilter ? 'on' : ''}">${r === 'all' ? 'All' : esc(r)}</button>`).join('')}</div>
         </div>
         <h3>${fam.name}</h3>
-        <p class="th-dim">${esc(fam.about)}</p>`;
+        <p class="th-dim">${esc(fam.about)}</p>
+        ${fingerBar()}`;
     for (const t of fam.types) {
       h += `<div class="th-type"><h4 class="th-h">${esc(t.name)} <span class="th-formula">${esc(t.formula)}</span></h4>
         <p class="th-dim">${esc(t.about)}</p>
@@ -394,7 +460,8 @@
     ['Your song', [['song', 'This song']]],
     ['Learn', [['scales', 'Scales & keys'], ['modes', 'Modes & more scales'], ['chords', 'All chords'], ['inversions', 'Inversions & left hand'],
       ['circle', 'Circle of fifths'], ['intervals', 'Intervals'], ['rhythm', 'Rhythm'], ['markings', 'Markings & symbols']]],
-    ['Practice', [['reading', 'Note reading'], ['ear', 'Ear training'], ['tap', 'Rhythm tap-along']]],
+    ['Practice', [['reading', 'Note reading'], ['tap', 'Rhythm tap-along']]],
+    ['Train your ear', [['degrees', 'Notes in a key'], ['chordnotes', 'Chord notes'], ['progs', 'Chord progressions'], ['playback', 'Play it back'], ['ear', 'Intervals & chord types']]],
   ];
   // In guitar mode: the guitar's own sections, a note-finding drill, and no piano-only sections
   const NAV_GUITAR = [
@@ -402,7 +469,8 @@
     ['Guitar', [['gneck', 'Notes on the neck'], ['gscales', 'Scale shapes'], ['gshapes', 'Chord shapes up the neck'], ['gtab', 'Reading tab']]],
     ['Learn', [['scales', 'Scales & keys'], ['modes', 'Modes & more scales'], ['chords', 'All chords'],
       ['circle', 'Circle of fifths'], ['intervals', 'Intervals'], ['rhythm', 'Rhythm'], ['markings', 'Markings & symbols']]],
-    ['Practice', [['gfind', 'Find the note'], ['reading', 'Note reading'], ['ear', 'Ear training'], ['tap', 'Rhythm tap-along']]],
+    ['Practice', [['gfind', 'Find the note'], ['reading', 'Note reading'], ['tap', 'Rhythm tap-along']]],
+    ['Train your ear', [['degrees', 'Notes in a key'], ['chordnotes', 'Chord notes'], ['progs', 'Chord progressions'], ['playback', 'Play it back'], ['ear', 'Intervals & chord types']]],
   ];
   const nav = () => (G() ? NAV_GUITAR : NAV);
   const EXTRA = {};
@@ -476,6 +544,7 @@
       if (t.dataset.key) { keyName = t.dataset.key; render(); return; }
       if (t.dataset.fam) { family = t.dataset.fam; render(); $('theory').scrollTop = 0; return; }
       if (t.dataset.root) { rootFilter = t.dataset.root; render(); return; }
+      if (t.dataset.fingers != null) { fingerHand = t.dataset.fingers; localStorage.setItem('keyfall.thFingers', fingerHand); render(); return; }
       if (t.dataset.play) {
         const midis = t.dataset.play.split(',').map(Number);
         stopProgression();
@@ -513,7 +582,7 @@
     get isOpen() { return isOpen(); },
     get tab() { return tab; },
     // shared pieces for the other theory files
-    lib: { stopSound, baseOf, LETTERS, NAT, ACC, BLACK, ROOTS, FAMILIES, MAJOR, MINOR, ROMAN, note, nameOf, above, chord, symbolOf, scaleOf, diatonic, keySignature, keys, playChord, playScale, chordCard, data, esc, pretty },
+    lib: { stopSound, baseOf, LETTERS, NAT, ACC, BLACK, ROOTS, FAMILIES, MAJOR, MINOR, ROMAN, note, nameOf, above, chord, symbolOf, scaleOf, diatonic, keySignature, keys, fingersFor, fingerBar, get fingerHand() { return fingerHand; }, playChord, playScale, chordCard, data, esc, pretty },
     _test: { chord, scaleOf, note, diatonic, FAMILIES, ROOTS, MAJOR, MINOR, nameOf, keySignature },
   };
 })();

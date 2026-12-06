@@ -164,6 +164,9 @@
         return 'V' + (dom ? sym : '') + '/' + stepName(target, key.minor, Q[target] === 'm');
       }
     }
+    // a power chord (root and 5th, no 3rd): just the step, in the case of the key's own chord there
+    // (the 5th of a minor key as V, like the major chord usually played there)
+    if (sym === '5') return stepName(semis, key.minor, semis !== 7 && (Q[semis] === 'm' || Q[semis] === 'd'));
     const suf = sym in SUF ? SUF[sym] : sym;
     return stepName(semis, key.minor, LOW.test(sym)) + suf;
   };

@@ -15,6 +15,7 @@
     bg: 'solid', bg1: '#12141b', bg2: '#12141b', dim: 55, image: null,
     shape: 'rounded', shaded: false, outline: true, noteGlow: 0,
     keyGlow: 100, sparks: 0, lanes: true, bars: true, keyShade: 0, vignette: false,
+    keyType: 'modern', keyWhite: '#f4f4f1', keyBlack: '#1a1c22',
   };
   let sty = CLASSIC;
   let ink = '255,255,255'; // lines and text drawn on the background: white on a dark one, dark on a light one
@@ -42,12 +43,19 @@
     RAINBOW[m] = '#' + [f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, '0')).join('');
   }
   // The keyboard's colours, from the usual light keys (0) to dark grey keys (100)
-  function keyColors(shade) {
+  // (white and black: the keys' own colours, if the look picks some)
+  function keyColors(shade, white, black) {
     const f = Math.max(0, Math.min(100, shade || 0)) / 100;
-    if (!f) return { white: '#f4f4f1', black: '#1a1c22', gap: '#12141b' };
-    return { white: mix('#f4f4f1', '#2a2e39', f), black: mix('#1a1c22', '#0b0c10', f), gap: mix('#12141b', '#050608', f) };
+    const w = /^#[0-9a-f]{6}$/i.test(white || '') ? white : '#f4f4f1', b = /^#[0-9a-f]{6}$/i.test(black || '') ? black : '#1a1c22';
+    if (!f) return { white: w, black: b, gap: '#12141b' };
+    return { white: mix(w, '#2a2e39', f), black: mix(b, '#0b0c10', f), gap: mix('#12141b', '#050608', f) };
   }
   let kc = keyColors(0);
+  // Kinds of keyboard for a video: modern (the app's own), short (shorter keys, more room for the notes),
+  // 3d (shaded keys with a front lip, under a strip of felt) and old (ivory and ebony under a wooden rail)
+  const KEY_TYPES = ['modern', 'short', '3d', 'old'];
+  const railOf = (type, kbH) => (type === 'old' ? Math.max(4, Math.round(kbH * 0.065)) : type === '3d' ? Math.max(3, Math.round(kbH * 0.05)) : 0);
+  const hash01 = (m) => { const x = Math.sin(m * 12.9898) * 43758.5453; return x - Math.floor(x); };
   const colorOf = (midi, hand) => (sty.colorMode === 'rainbow' ? RAINBOW[midi] : sty.colorMode === 'single' ? sty.single : hand === 'L' ? sty.left : P.isMelody(hand) ? melodyColor(hand) : sty.right);
   // a song's other instruments: the first in the look's melody colour, the rest in colours of their own
   const MORE = ['#3fd9a0', '#ffd24d', '#ff6f91', '#7fd4ff', '#c8e65a', '#ff9de2'];
@@ -58,7 +66,7 @@
   const accentOf = () => (sty.colorMode === 'single' ? sty.single : sty.colorMode === 'rainbow' ? '#ffffff' : sty.right);
   function useStyle(o) {
     sty = o ? Object.assign({}, CLASSIC, o) : CLASSIC;
-    kc = keyColors(sty.keyShade);
+    kc = keyColors(sty.keyShade, sty.keyWhite, sty.keyBlack);
     const light = sty.bg !== 'picture' && lum(mix(sty.bg1, sty.bg === 'gradient' ? sty.bg2 : sty.bg1, 0.5)) > 0.55;
     ink = light ? '0,0,0' : '255,255,255';
     finInk = light ? '40,44,54' : '232,234,240';
@@ -94,7 +102,7 @@
   }
 
   function layout(lo, hi) {
-    const kbH = Math.max(80 * ui, Math.min(170 * ui, H * 0.26));
+    const kbH = Math.max(80 * ui, Math.min(170 * ui, H * 0.26)) * (sty.keyType === 'short' ? 0.62 : 1);
     const whites = [];
     for (let m = lo; m <= hi; m++) if (!P.isBlack(m)) whites.push(m);
     const ww = W / whites.length;
@@ -132,6 +140,91 @@
     c.stroke(); // twice: a stronger glow
     c.restore();
   };
+
+  // The strip above the keys: felt (3d), or a wooden rail with a line of red felt under it (old)
+  function drawRail(type, top, h) {
+    if (type === 'old') {
+      const g = ctx.createLinearGradient(0, top, 0, top + h);
+      g.addColorStop(0, '#6b4528'); g.addColorStop(0.55, '#4a2d18'); g.addColorStop(1, '#2e1b0e');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, top, W, h);
+      // a little grain
+      ctx.fillStyle = 'rgba(0,0,0,0.13)';
+      for (let i = 0; i < 2; i++) ctx.fillRect(0, top + h * (0.25 + i * 0.25), W, Math.max(1, ui * 0.6));
+      ctx.fillStyle = 'rgba(255,220,170,0.18)';
+      ctx.fillRect(0, top, W, Math.max(1, ui));
+      ctx.fillStyle = '#7a1420';
+      ctx.fillRect(0, top + h - Math.max(2, h * 0.28), W, Math.max(2, h * 0.28));
+    } else {
+      ctx.fillStyle = '#5c111b';
+      ctx.fillRect(0, top, W, h);
+    }
+  }
+  // A key with some depth: a white key's front lip and a black key's sloping front and lit top.
+  // lit: played (its colour is the note's), so its own wear and tint don't show
+  // down: pressed, so it sits lower than its neighbours: less of its front shows, and it falls into shadow
+  function drawShapedKey(type, m, k, top, h, col, lit, down) {
+    const old = type === 'old';
+    if (!k.black) {
+      const x = k.x + 0.5 * ui, w = k.w - ui, lip = h * 0.07 * (down ? 0.3 : 1);
+      let face = col;
+      if (old && !lit) face = mix(col, '#d6bf8e', 0.1 + hash01(m) * 0.4); // (each ivory yellowed its own way)
+      ctx.fillStyle = face;
+      roundRect(x, top - 2 * ui, w, h + 2 * ui, 3 * ui);
+      ctx.fill();
+      // shadow under the black keys and the rail, fading down the key
+      const g = ctx.createLinearGradient(0, top, 0, top + h);
+      g.addColorStop(0, `rgba(0,0,0,${old ? 0.22 : 0.16})`);
+      g.addColorStop(0.18, 'rgba(0,0,0,0)');
+      g.addColorStop(0.8, 'rgba(255,255,255,0)');
+      g.addColorStop(1, `rgba(255,255,255,${old ? 0.05 : 0.1})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(x, top, w, h - lip);
+      // the front edge
+      ctx.fillStyle = mix(face, '#000000', old ? 0.28 : 0.2);
+      roundRect(x, top + h - lip, w, lip, 3 * ui);
+      ctx.fill();
+      if (!down) {
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.fillRect(x + 1 * ui, top + h - lip, w - 2 * ui, Math.max(1, ui * 0.8));
+      } else {
+        // sunk: a deeper shadow at the back, and the edges of the keys either side standing above it
+        ctx.fillStyle = 'rgba(0,0,0,0.08)';
+        ctx.fillRect(x, top, w, h);
+        const sg = ctx.createLinearGradient(0, top, 0, top + h * 0.4);
+        sg.addColorStop(0, 'rgba(0,0,0,0.45)');
+        sg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = sg;
+        ctx.fillRect(x, top, w, h * 0.4);
+        const ew = Math.max(2 * ui, w * 0.1);
+        for (const [ex, dir] of [[x, 1], [x + w - ew, -1]]) {
+          const eg = ctx.createLinearGradient(ex + (dir > 0 ? 0 : ew), 0, ex + (dir > 0 ? ew : 0), 0);
+          eg.addColorStop(0, 'rgba(0,0,0,0.38)');
+          eg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = eg;
+          ctx.fillRect(ex, top, ew, h);
+        }
+      }
+      return;
+    }
+    // black key: its body, the sloping front at the bottom and a lit top
+    // (pressed, its top slides down into the keyboard and only a sliver of its front shows)
+    const front = h * (down ? 0.04 : 0.13), drop = down ? h * 0.1 : 0;
+    ctx.fillStyle = mix(col, '#000000', down ? 0.5 : 0.35);
+    roundRect(k.x, top, k.w, h, 3 * ui);
+    ctx.fill();
+    const inset = k.w * (down ? 0.09 : 0.12);
+    const tg = ctx.createLinearGradient(0, top + drop, 0, top + h - front);
+    tg.addColorStop(0, down ? mix(col, '#000000', 0.25) : mix(col, '#ffffff', lit ? 0.05 : old ? 0.1 : 0.14));
+    tg.addColorStop(1, col);
+    ctx.fillStyle = tg;
+    roundRect(k.x + inset, top + drop, k.w - inset * 2, h - front - drop, 2 * ui);
+    ctx.fill();
+    if (!down) {
+      ctx.fillStyle = `rgba(255,255,255,${old ? 0.1 : 0.16})`;
+      ctx.fillRect(k.x + inset + 1 * ui, top + h - front - Math.max(1, ui), k.w - inset * 2 - 2 * ui, Math.max(1, ui));
+    }
+  }
 
   function roundRect(x, y, w, h, r) {
     r = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -332,16 +425,16 @@
     CLASSIC,
     RAINBOW,
     keyColors,
+    KEY_TYPES,
     // Forget the video's key glows and sparks (before a fresh run of frames)
     resetFx() { glows.video = { map: new Map(), last: 0 }; },
 
     draw(S, nowMs) {
       if (!W || !H) return;
       const big = txt > 1; // video frames: a slightly bigger lyrics bar
-      // (while the lyrics editor is open the bar always shows, even for a song with no words yet; and in the app
-      // it stays for any song whose words can be edited, so the Edit lyrics button keeps its place)
-      const editable = !inVideo && S.instrument !== 'guitar' && S.song && S.song.applyLyrics && /^lib:/.test(S.songKey || '') && P.Sheet && P.Sheet.ready;
-      const hasLyrics = lyricsOk && S.song && (S.lyricEditing || (S.opts.lyrics !== false && (editable || (S.song.lyrics && S.song.lyrics.length))));
+      // (in the app the bar is always there, words or not, so the keyboard and the Edit lyrics button keep their
+      // places; a video only has it for a song with words)
+      const hasLyrics = lyricsOk && S.song && (S.lyricEditing || (S.opts.lyrics !== false && (!inVideo || (S.song.lyrics && S.song.lyrics.length))));
       barH = hasLyrics ? Math.round(LYR_H * ui * (big ? 1.2 : 1)) : 0;
       if (S.instrument === 'guitar' && S.gtr && P.GuitarView) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -400,12 +493,24 @@
             const n = notes[i];
             const k = keys[n.midi];
             if (!k || k.black !== pass) continue;
+            if (S.hide && S.hide.has(n.hand)) continue; // (a part hidden completely)
             const yb = yOf(n.start), yt = yOf(n.start + n.dur);
             if (yb < 0) continue;
             const h = Math.max(6 * ui, yb - yt - 2 * ui);
             const inset = Math.min(2 * ui, k.w * 0.1);
             const x = k.x + inset, w = k.w - inset * 2;
             const active = S.isActive(n);
+            if (S.ghostMine && S.ghostMine(n)) { // a ghost (Easy / Medium): just a faint outline in its hand's colour
+              ctx.globalAlpha = n.start + n.dur < t ? 0.18 : 0.38;
+              roundRect(x + 0.5 * ui, yb - h + 0.5 * ui, w - ui, h - ui, sty.shape === 'square' ? Math.min(1.5 * ui, w / 3) : sty.shape === 'pill' ? w / 2 : Math.min(5 * ui, w / 3));
+              ctx.setLineDash([4 * ui, 3 * ui]);
+              ctx.lineWidth = 1.2 * ui;
+              ctx.strokeStyle = pal(colorOf(n.midi, n.hand)).base;
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.globalAlpha = 1;
+              continue;
+            }
             const isTarget = step && step.notes.includes(n) && !n.hit;
             // (the melody, while Karambit plays it for you: in its own colour, a little see-through)
             const mel = !active && P.isMelody(n.hand);
@@ -475,8 +580,9 @@
           }
         }
         // "Fin." falls in just after the last note, like the end of a printed score
-        const yEnd = yOf(S.song.duration + 0.25 * tempo);
-        if (yEnd > -60 && yEnd < kbTop + 60) {
+        // (it stops just above the keys and stays there once the song is over)
+        const yEnd = Math.min(yOf(S.song.duration + 0.25 * tempo), kbTop - 28 * ui);
+        if (yEnd > -60) {
           const grad = ctx.createLinearGradient(W * 0.2, 0, W * 0.8, 0);
           grad.addColorStop(0, `rgba(${finInk},0)`);
           grad.addColorStop(0.5, `rgba(${finInk},0.55)`);
@@ -501,6 +607,8 @@
       if (S.song) {
         for (const n of S.song.notes) {
           if (n.start > t) break;
+          if (S.ghostMine && S.ghostMine(n) && !S.opts.ghostVol) continue; // (a silent ghost)
+          if (S.hide && S.hide.has(n.hand)) continue;
           if (t < n.start + n.dur && (!S.isActive(n) || n.hit || S.mode === 'listen')) sounding.set(n.midi, colorOf(n.midi, n.hand));
         }
       }
@@ -520,26 +628,38 @@
       // (the gaps between the white keys)
       ctx.fillStyle = kc.gap;
       ctx.fillRect(0, kbTop, W, kbH);
+      const type = KEY_TYPES.includes(sty.keyType) ? sty.keyType : 'modern';
+      const rail = railOf(type, kbH);
+      const kTop = kbTop + rail, keyH = kbH - rail;
+      if (rail) drawRail(type, kbTop, rail);
 
       const labelSize = (big) => Math.max(8, Math.min((big ? 15 : 11) * ui * txt, geo.ww * (big ? 0.55 : 0.42)));
       for (const pass of [false, true]) {
         for (let m = geo.lo; m <= geo.hi; m++) {
           const k = keys[m];
           if (!k || k.black !== pass) continue;
-          const h = k.black ? kbH * 0.62 : kbH;
-          ctx.fillStyle = keyColor(m, k);
-          if (k.black) { roundRect(k.x, kbTop, k.w, h, 3 * ui); ctx.fill(); }
-          else ctx.fillRect(k.x + 0.5 * ui, kbTop, k.w - ui, h);
+          const h = k.black ? keyH * 0.62 : keyH;
+          const col = keyColor(m, k);
+          if (type === 'modern' || type === 'short') {
+            ctx.fillStyle = col;
+            if (k.black) { roundRect(k.x, kTop, k.w, h, 3 * ui); ctx.fill(); }
+            else ctx.fillRect(k.x + 0.5 * ui, kTop, k.w - ui, h);
+          } else {
+            // (pressed: played, or sounding; a key that's only next to play isn't down yet)
+            const fx = S.keyFx.get(m);
+            const down = (fx && fx.until > nowMs) || S.held.has(m) || sounding.has(m);
+            drawShapedKey(type, m, k, kTop, h, col, col !== (k.black ? kc.black : kc.white), down);
+          }
           if (targets.has(m)) {
             ctx.lineWidth = 2 + pulse * 2;
             ctx.strokeStyle = COLORS[targets.get(m) + 'dark'];
-            ctx.strokeRect(k.x + 2, kbTop + 2, k.w - 4, h - 4);
+            ctx.strokeRect(k.x + 2, kTop + 2, k.w - 4, h - 4);
           }
           // Middle C: a dark red dot, just above its "C4" label
           if (m === 60) {
             const r = Math.max(2.5, Math.min(4.5 * ui, k.w * 0.2));
             ctx.beginPath();
-            ctx.arc(k.x + k.w / 2, kbTop + h - 4 * ui - labelSize(targets.has(m)) - r - 3 * ui, r, 0, Math.PI * 2);
+            ctx.arc(k.x + k.w / 2, kTop + h - 4 * ui - labelSize(targets.has(m)) - r - 3 * ui - (type === '3d' || type === 'old' ? h * 0.07 : 0), r, 0, Math.PI * 2);
             ctx.fillStyle = COLORS.middleC;
             ctx.fill();
           }
@@ -552,7 +672,7 @@
             ctx.font = `${isT ? 700 : 500} ${labelSize(isT)}px ${FONT}`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'bottom';
-            ctx.fillText(label, k.x + k.w / 2, kbTop + h - 4 * ui);
+            ctx.fillText(label, k.x + k.w / 2, kTop + h - 4 * ui - (type === '3d' || type === 'old' ? h * 0.07 : 0));
           }
         }
       }

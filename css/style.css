@@ -107,6 +107,7 @@ body.home .tb-practice, body.home #progress, body.home #videoBtn, body.home #not
 .speed { display: inline-flex; align-items: center; gap: 9px; height: 34px; padding: 0 11px; background: #0e1016; border: 1px solid #272b37; border-radius: 9px; font-size: 13px; color: var(--muted); cursor: default; }
 .speed input[type=range] { -webkit-appearance: none; appearance: none; width: 92px; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--right) var(--fill, 60%), #2f3442 var(--fill, 60%)); outline: none; cursor: pointer; }
 .speed input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
+.beat-dot { width: 7px; height: 7px; margin: 0 -2px 0 -3px; border-radius: 50%; flex: none; background: #ff4d4d; opacity: 0.18; }
 .speed output { width: 38px; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 
 .mic-pill {
@@ -517,6 +518,18 @@ p.th-dim { margin: 4px 0 12px; }
 #libSongs.drop-here { box-shadow: 0 0 0 2px rgba(79, 157, 255, 0.6); }
 .move-menu { position: fixed; z-index: 45; min-width: 210px; max-width: 300px; max-height: 60vh; overflow-y: auto; padding: 6px; background: #1d2029; border: 1px solid #3a4052; border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); }
 .move-menu[hidden] { display: none; }
+.level-wrap { position: relative; }
+.level-wrap[hidden] { display: none; }
+.level-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #272b37; font-size: 13px; cursor: pointer; }
+.level-btn svg { width: 13px; height: 13px; color: var(--muted); }
+.level-pop { position: absolute; top: calc(100% + 6px); left: 0; min-width: 220px; }
+.level-pop button i { visibility: hidden; }
+.level-pop button.on i { visibility: visible; }
+.level-vol { display: flex; align-items: center; gap: 9px; margin-top: 4px; padding: 9px 10px 5px; border-top: 1px solid #2f3442; font-size: 12.5px; color: var(--muted); }
+.level-vol input { flex: 1; min-width: 70px; accent-color: var(--right); }
+.level-pop .level-save { margin-top: 4px; border-top: 1px solid #2f3442; border-radius: 0 0 6px 6px; color: var(--right); justify-content: center; }
+.level-pop .level-save:disabled { color: var(--muted); opacity: 0.45; }
+.level-vol b { width: 34px; text-align: right; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .mm-title { padding: 6px 10px 8px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .move-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-size: 13px; text-align: left; cursor: pointer; }
 .move-menu button:hover:not(:disabled) { background: rgba(79, 157, 255, 0.16); }
@@ -714,6 +727,34 @@ p.th-dim { margin: 4px 0 12px; }
 .th-ans.good { border-color: var(--good) !important; background: rgba(61, 220, 132, 0.12); }
 .th-ans.bad { border-color: var(--bad) !important; background: rgba(255, 92, 92, 0.12); }
 .th-ear .th-stats { margin: 0; }
+/* train your ear: the keyboard to answer on, the progression's slots, the tune's notes */
+.th-kb { width: 100%; height: auto; display: block; user-select: none; margin: 4px 0 6px; }
+.th-kb .wk rect { fill: #f4f4f1; stroke: #0e1016; cursor: pointer; }
+.th-kb .wk:hover rect { fill: #dbe8ff; }
+.th-kb .wk text { fill: #6b7080; font-size: 11px; text-anchor: middle; pointer-events: none; }
+.th-kb .bk rect { fill: #1a1c22; stroke: #0e1016; cursor: pointer; }
+.th-kb .bk:hover rect { fill: #3a4a6b; }
+.th-kb .sel rect { fill: #4f9dff; }
+.th-kb .given rect { fill: #8fb4e8; }
+.th-kb .good rect { fill: #3ddc84; }
+.th-kb .bad rect { fill: #ff5c5c; }
+.th-kb .miss rect { stroke: #3ddc84; stroke-width: 3; stroke-dasharray: 5 3; }
+.th-kb .wk.sel text, .th-kb .wk.good text, .th-kb .wk.bad text { fill: #0e1016; }
+.th-ear .th-read-btns button:disabled { opacity: 0.45; cursor: default; }
+.th-play[disabled] { opacity: 0.5; cursor: default; }
+.th-deg .th-ans span { font: 600 12px Georgia, serif; }
+.th-slots { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.th-slot { min-width: 64px; height: 46px; border-radius: 10px; border: 1px dashed var(--line); background: var(--panel-2); color: var(--text); font: 600 18px Georgia, serif; cursor: pointer; }
+.th-slot.fixed { border-style: solid; opacity: 0.8; cursor: default; }
+.th-slot.good { border: 1px solid var(--good); background: rgba(61, 220, 132, 0.12); }
+.th-slot.bad { border: 1px solid var(--bad); background: rgba(255, 92, 92, 0.12); }
+.th-slot s { opacity: 0.5; font-size: 13px; }
+.th-dash { color: var(--muted); }
+.th-rn .th-ans { justify-content: center; font: 600 16px Georgia, serif; }
+.th-pbdots { display: flex; gap: 8px; margin-bottom: 8px; }
+.th-pbdot { min-width: 34px; height: 26px; border-radius: 13px; border: 1px solid var(--line); background: var(--panel-2); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; }
+.th-pbdot.on { background: rgba(61, 220, 132, 0.2); border-color: var(--good); }
+.th-pbdot.miss { border-color: var(--bad); }
 
 /* ---------- Guitar ---------- */
 .inst-seg svg { width: 16px; height: 16px; }
@@ -1040,6 +1081,10 @@ body:not(.guitar) .gtr-only, body.guitar .piano-only { display: none; }
 .ne-icon:disabled { opacity: 0.35; }
 .ne-play { width: 36px; }
 .ne-time { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 118px; font-size: 12px; }
+.ne-found-key { padding: 0 4px; border: 0; background: none; color: #ffc08f; font-size: 11.5px; white-space: nowrap; cursor: pointer; }
+.ne-found-key:hover:not(:disabled) { text-decoration: underline; }
+.ne-found-key.same { color: var(--muted); cursor: default; }
+.ne-found-key[hidden] { display: none; }
 .ne-tog.on { background: var(--right, #4f9dff); color: #fff; }
 .ne-tool button.on { background: var(--right, #4f9dff); color: #fff; }
 .ne-field { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
@@ -1055,6 +1100,8 @@ body:not(.guitar) .gtr-only, body.guitar .piano-only { display: none; }
 .ne-mute.off { opacity: 0.6; }
 .ne-add { font-size: 12px; padding: 3px 10px; border-radius: 999px; }
 .ne-sel { padding-left: 10px; border-left: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.ne-sel.none { visibility: hidden; }
+#neSelCount { display: inline-block; min-width: 12ch; }
 .ne-ref { color: var(--muted); font-size: 12px; }
 .ne-refname { color: var(--text, #fff); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ne-ref input[type=range] { width: 80px; }
@@ -1184,6 +1231,9 @@ body:not(.lib-create) .create-only, body.lib-create .not-create { display: none 
 .ne-detwrap.off .ne-det .dots { filter: grayscale(1); }
 .ne-detwrap > button:hover { background: rgba(154,108,240,0.2); opacity: 1; }
 .ne-dpop { left: auto; right: 0; width: min(360px, calc(100vw - 24px)); }
+.ne-dvol { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; font-size: 12px; cursor: default; }
+.ne-dvol input { flex: 1; min-width: 0; }
+.ne-dvol b { width: 36px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ne-dlist { display: flex; flex-direction: column; gap: 5px; margin: 6px 0 8px; }
 .ne-dlist .ne-part { border-radius: 8px; padding: 4px 4px 4px 9px; }
 .ne-dlist .ne-part .ne-pname { flex: 1; }
@@ -1216,3 +1266,35 @@ body:not(.lib-create) .create-only, body.lib-create .not-create { display: none 
 .ne-clist button { text-align: left; font-size: 12px; padding: 5px 8px; height: auto; background: rgba(255,255,255,0.03); }
 .ne-clist button:hover { background: rgba(255,255,255,0.09); }
 .ne-clist b { margin-right: 6px; }
+
+/* ---------- Skill progression (library) ---------- */
+.sk { max-width: 900px; }
+.sk-intro { color: var(--muted); font-size: 13.5px; margin: 0 0 10px; }
+.sk-bar { position: relative; height: 22px; border-radius: 11px; background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; margin-bottom: 12px; }
+.sk-bar > div { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, rgba(61,220,132,0.35), rgba(61,220,132,0.6)); }
+.sk-bar span { position: relative; display: block; text-align: center; font-size: 12px; font-weight: 600; line-height: 20px; }
+.sk-list { display: flex; flex-direction: column; gap: 6px; }
+.sk-step { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); }
+.sk-step.done { border-color: rgba(61, 220, 132, 0.45); }
+.sk-tick { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); font-weight: 700; cursor: pointer; }
+.sk-tick:disabled { cursor: default; }
+.sk-step.done .sk-tick { background: rgba(61, 220, 132, 0.2); border-color: var(--good); color: var(--good); }
+.sk-step.show .sk-tick { color: #ffc56b; }
+.sk-text { flex: 1; min-width: 0; }
+.sk-title { font-weight: 600; font-size: 14.5px; }
+.sk-title span { font-weight: 400; color: var(--muted); font-size: 12.5px; margin-left: 4px; }
+.sk-learn { color: var(--muted); font-size: 12.5px; }
+.sk-best { font-size: 12px; font-weight: 600; color: var(--good); }
+.sk-step .lib-row.sk-open { flex: none; padding: 5px 14px; border-radius: 8px; cursor: pointer; }
+.sk-find { flex: none; font-size: 12.5px; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.sk-find:hover { border-color: rgba(79, 157, 255, 0.6); }
+.sk-show-h { margin: 14px 0 6px; font-size: 12.5px; font-weight: 600; color: #ffc56b; text-transform: uppercase; letter-spacing: 0.04em; }
+.sk-credit { color: var(--muted); font-size: 11.5px; margin: 10px 0 0; }
+.sk-credit a { color: inherit; }
+/* Theory: chord fingering (which finger plays each key) */
+.th-fbar { flex-wrap: wrap; }
+.th-fleg { display: inline-flex; align-items: center; gap: 10px; margin-left: 8px; max-width: 360px; }
+.th-hand { width: 124px; height: 153px; flex: none; }
+/* a song's other part, hidden completely (not shown, not heard, not in videos) */
+.seg.hands button.hid { opacity: 0.45; text-decoration: line-through; }
+.seg.hands button.hid i.dot { background: transparent !important; box-shadow: inset 0 0 0 1.5px var(--muted); }

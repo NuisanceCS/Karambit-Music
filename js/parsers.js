@@ -179,8 +179,9 @@
       let hand;
       if (i < 0) hand = melodies[melodyGroups.indexOf(g)].id;
       else if (handGroups.length === 1) hand = null; // split by pitch below
-      else if (/left|\blh\b|bass|links|gauche/.test(nm)) hand = 'L';
-      else if (/right|\brh\b|treble|melody|rechts|droite/.test(nm)) hand = 'R';
+      else if (/left|\blh\b|bass|lower|links|gauche/.test(nm)) hand = 'L';
+      else if (/right|\brh\b|treble|upper|melody|rechts|droite/.test(nm)) hand = 'R';
+      else if (handGroups.length === 2) hand = avg(g) >= avg(handGroups[1 - i]) ? 'R' : 'L'; // (two tracks, names that don't say: the higher one)
       else if (i === 0) hand = 'R';
       else if (i === 1) hand = 'L';
       else hand = avg(g) >= 60 ? 'R' : 'L';
@@ -228,7 +229,20 @@
     const tempoMap = segs.map((sg) => ({ t: sg.sec, bpm: 60e6 / sg.uspq }));
     // MIDI has no score of its own, so write one from the notes (see midi2xml.js). The lyrics go into
     // it too: the file's, or the ones edited in Karambit (opts.lyricEdits).
+    // (the words' colours and staves, as Karambit's note editor saved them: one text event, not lyrics)
+    let lyricStyle = null;
+    for (let i = textEvents.length - 1; i >= 0; i--) {
+      const s = new TextDecoder().decode(textEvents[i].bytes);
+      if (!s.startsWith('karambit:lyrics ')) continue;
+      try { lyricStyle = JSON.parse(s.slice(16)); } catch (e) { /* not readable: plain words */ }
+      textEvents.splice(i, 1);
+    }
     const syllables = midiLyrics(lyricEvents, textEvents, toSec);
+    if (lyricStyle) {
+      const byTick = new Map();
+      for (const [tick, color, hand] of lyricStyle) { if (!byTick.has(tick)) byTick.set(tick, []); byTick.get(tick).push({ color: color || null, hand: hand || null }); }
+      for (const y of syllables) { const st = byTick.get(y.tick); if (st && st.length) Object.assign(y, st.shift()); }
+    }
     const convert = (items) => P.midiToScore({ tpq, notes: raw, timeSigs, keySigs, toSec, lyrics: syllables, lyricItems: items, melodies });
     let sheet = null;
     try {

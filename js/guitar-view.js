@@ -717,8 +717,8 @@
   }
 
   function drawFin(S, yOf, top) {
-    const yEnd = yOf(S.song.duration + 0.25 * S.tempo);
-    if (yEnd < -60 || yEnd > top + 60) return;
+    const yEnd = Math.min(yOf(S.song.duration + 0.25 * S.tempo), top - 28 * ui); // stops above the fretboard
+    if (yEnd < -60) return;
     const grad = ctx.createLinearGradient(W * 0.2, 0, W * 0.8, 0);
     grad.addColorStop(0, 'rgba(232,234,240,0)');
     grad.addColorStop(0.5, 'rgba(232,234,240,0.55)');
@@ -743,6 +743,28 @@
     const barStart = bars[i] != null ? bars[i] : 0;
     const barLen = bars[i + 1] != null ? bars[i + 1] - barStart : (song.beatSec || 0.6) * beats;
     return { bar: i, beat: ((t - barStart) / barLen) * beats, beats, barStart, barLen };
+  }
+
+  // The strums for the bar `beat` is in (from beatAt): the chosen pattern, or "as written": where the tab's own
+  // notes start in that bar, down on the beat and up between (down on the 8ths and up between in 16ths)
+  function patternAt(S, beat) {
+    const fixed = () => P.Guitar.patternsFor(beat.beats).find((p) => p.id === S.gtr.pattern) || P.Guitar.patternsFor(beat.beats)[0];
+    const tab = S.song && S.song.tabSong;
+    if (S.gtr.pattern !== 'tab' || !tab) return fixed();
+    const cache = tab._pats || (tab._pats = new Map());
+    if (cache.has(beat.bar)) return cache.get(beat.bar);
+    const end = beat.barStart + beat.barLen - 0.01;
+    const poss = [];
+    for (const n of tab.notes) {
+      if (n.start < beat.barStart - 0.01 || n.start >= end) continue;
+      const pos = Math.max(0, Math.round(((n.start - beat.barStart) / beat.barLen) * beat.beats * 4) / 4);
+      if (!poss.includes(pos)) poss.push(pos);
+    }
+    poss.sort((a, b) => a - b);
+    const sixteenths = poss.some((p) => p % 0.5);
+    const pat = { id: 'tab', name: 'As written', hits: poss.map((p) => [p, (sixteenths ? p % 0.5 : p % 1) ? 'U' : 'D']) };
+    cache.set(beat.bar, pat);
+    return pat;
   }
 
   function chordBox(S, c, x, y, w, h, big, alpha) {
@@ -908,7 +930,7 @@
 
     // strum pattern for this bar
     const sy = areaBot - stripH;
-    const pat = (P.Guitar.patternsFor(beat.beats).find((p) => p.id === S.gtr.pattern) || P.Guitar.patternsFor(beat.beats)[0]);
+    const pat = patternAt(S, beat);
     const pw = Math.min(W * 0.55, 640 * ui);
     roundRect(18 * ui, sy, pw, stripH, 12 * ui);
     ctx.fillStyle = '#1b1e27';
@@ -948,7 +970,7 @@
       ctx.fillText(dir === 'D' ? '↓' : '↑', cx + cw / 2, cy + ch * 0.36);
       ctx.font = `500 ${Math.min(13 * ui, ch * 0.2)}px ${FONT}`;
       ctx.fillStyle = '#9aa1b2';
-      const count = Number.isInteger(pos) ? String(pos + 1) : '&';
+      const count = Number.isInteger(pos) ? String(Math.floor(pos) + 1) : { 0.25: 'e', 0.5: '&', 0.75: 'a' }[Math.round((pos % 1) * 4) / 4] || '·';
       ctx.fillText(count, cx + cw / 2, cy + ch * 0.68);
       if (mark) {
         ctx.font = `700 ${Math.min(12 * ui, ch * 0.18)}px ${FONT}`;
@@ -1056,12 +1078,29 @@
       else drawNotes(S, nowMs);
     },
     beatAt,
+    patternAt,
     colors: SC,
   };
 
   // ---------------------------------------------------------------- tab strip (top of the screen)
   // Tab lines with fret numbers scrolling past a playhead; for chord sheets, the chord names in time.
   let tcv = null, tctx = null, tW = 0, tH = 0, tdpr = 1;
+  // The chord names in a row (top y, height h) under the tab: each at the x where its chord starts
+  function laneNames(c, list, t, X, y, h, s, w) {
+    c.fillStyle = '#ece6d8';
+    c.fillRect(0, y, w, h);
+    c.fillStyle = '#d6cfbf';
+    c.fillRect(0, y, w, Math.max(1, s));
+    c.font = `700 ${15 * s}px ${FONT}`;
+    c.textAlign = 'left';
+    c.textBaseline = 'middle';
+    for (const ch of list) {
+      const x = X(ch.time);
+      if (x == null || x > w + 10 || x < -200) continue;
+      c.fillStyle = ch.time + ch.dur < t ? '#a8a398' : '#b5541b';
+      c.fillText(P.Guitar.nice(ch.name), x + 2 * s, y + h / 2 + 1 * s);
+    }
+  }
   P.TabStrip = {
     attach(canvas) {
       tcv = canvas;
@@ -1069,8 +1108,8 @@
     },
     naturalHeight(S) {
       if (!S.song) return 0;
-      if (S.song.chordList && (S.song.chordOnly || S.gtr.view === 'chords')) return 74;
-      return 34 + S.gtr.tuning.length * 17 + 16;
+      if (S.song.chordList && (S.song.chordOnly || S.gtr.view === 'chords') && !S.song.tabSong) return 74;
+      return 34 + S.gtr.tuning.length * 17 + 16 + (S.song.tabSong ? 30 : 0);
     },
     draw(S, playX, scale) {
       if (!tcv || !S.song) return;
@@ -1081,7 +1120,8 @@
         tcv.width = Math.round(tW * dpr); tcv.height = Math.round(tH * dpr);
       }
       tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      this.drawInto(tctx, S, playX, scale, tW, tH);
+      const k = tcv.offsetWidth ? r.width / tcv.offsetWidth : 1; // (a zoomed page: screen pixels per page pixel)
+      this.drawInto(tctx, S, playX * k, (scale || 1) * k, tW, tH);
     },
     // The strip drawn into any 2D context of width tW and height tH (the app's own strip, or a video frame)
     drawInto(c, S, playX, scale, tW, tH) {
@@ -1103,7 +1143,7 @@
         if (b < t0 || b > t1) continue;
         c.fillRect(Math.round(X(b)), chordMode ? 26 * s : lineTop, Math.max(1, s), bottom - (chordMode ? 26 * s : lineTop));
       }
-      if (chordMode) {
+      if (chordMode && !song.tabSong) {
         c.textAlign = 'left';
         c.textBaseline = 'alphabetic';
         for (const ch of song.chordList) {
@@ -1117,8 +1157,8 @@
         return;
       }
       for (let k = 1; k <= nS; k++) { c.fillStyle = '#8d8a82'; c.fillRect(0, Math.round(lineY(k)), tW, Math.max(1, s)); }
-      // chord names above
-      if (S.opts.chords && S.chords) {
+      // chord names above (in the chords view they go in their own row under the tab)
+      if (!chordMode && S.opts.chords && S.chords) {
         c.font = `600 ${12 * s}px ${FONT}`;
         c.fillStyle = '#b5541b';
         c.textAlign = 'left';
@@ -1128,7 +1168,7 @@
       c.font = `600 ${13 * s}px ${FONT}`;
       c.textAlign = 'center';
       c.textBaseline = 'middle';
-      const notes = song.notes;
+      const notes = chordMode ? song.tabSong.notes : song.notes;
       let lo = 0, hi = notes.length;
       while (lo < hi) { const mid = (lo + hi) >> 1; if (notes[mid].start < t0) lo = mid + 1; else hi = mid; }
       for (let i = lo; i < notes.length && notes[i].start <= t1; i++) {
@@ -1149,6 +1189,26 @@
       c.font = `700 ${Math.min(12 * s, (bottom - lineTop) / 3.6)}px Georgia, serif`;
       const ys = [0.22, 0.5, 0.78].map((f) => lineTop + (bottom - lineTop) * f);
       ['T', 'A', 'B'].forEach((ch, k) => c.fillText(ch, 13 * s, ys[k]));
+      if (chordMode) laneNames(c, song.chordList, t, X, lineY(nS) + 16 * s, 30 * s, s, tW);
+    },
+    // The row of chord names under the file's own tab (drawn by alphaTab above it), lined up with its notes
+    drawLane(S, playX, scale, atH, laneH) {
+      if (!tcv || !S.song || !S.song.chordList) return;
+      const r = tcv.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      if (r.width !== tW || r.height !== tH || dpr !== tdpr) {
+        tW = r.width; tH = r.height; tdpr = dpr;
+        tcv.width = Math.round(tW * dpr); tcv.height = Math.round(tH * dpr);
+      }
+      const c = tctx, t = S.time;
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c.clearRect(0, 0, tW, tH);
+      const sx = P.AtStrip.scrollAt(S, t);
+      if (sx == null) return;
+      // (the canvas is sized in screen pixels, the alphaTab drawing in the page's own: they differ when the page is zoomed)
+      const k = tcv.offsetWidth ? r.width / tcv.offsetWidth : 1;
+      const X = (sec) => { const x = P.AtStrip.xAt(S, sec); return x == null ? null : k * (playX + (x - sx) * scale); };
+      laneNames(c, S.song.chordList.filter((ch) => Math.abs(ch.time - t) < 40), t, X, k * atH * scale, k * laneH * scale, k * scale, tW);
     },
   };
 })();

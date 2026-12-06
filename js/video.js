@@ -419,7 +419,7 @@
     try { return await runExport(cfg, progress, me); } finally { if (job === me) job = null; }
   }
   async function runExport(cfg, progress, me) {
-    const S = P.state, song = S.song;
+    const S = P.state, song = P.app.shownSong(); // (without any part hidden completely)
     const [W, H] = dims(cfg.res, cfg.format);
     const fps = cfg.fps;
     const pl = plan(song, S.tempo, cfg.intro);
@@ -528,7 +528,7 @@
   const rateCache = new Map();
   async function measureRate(key, cfg) {
     if (rateCache.has(key)) return rateCache.get(key);
-    const S = P.state, song = S.song;
+    const S = P.state, song = P.app.shownSong(); // (without any part hidden completely)
     const [W, H] = dims(cfg.res, cfg.format), fps = cfg.fps;
     const pl = plan(song, S.tempo, false);
     const vcfg = await pickVideoConfig(W, H, fps);

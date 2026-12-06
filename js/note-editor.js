@@ -122,7 +122,15 @@
     m.tempos = once(m.tempos); m.timeSigs = once(m.timeSigs); m.keySigs = once(m.keySigs);
     M = m; segCache = null;
     // the words as the song has them now (edited in Karambit or the file's)
-    m.lyrics = (song.lyrics || []).filter((l) => l.t != null).map((l) => ({ tick: Math.round(secToTick(l.t)), text: l.text, joinNext: !!l.joinNext, brk: !!l.brk }));
+    // (with each word's colour, and the staff it sits under when that's one hand's or one instrument's own)
+    const items = (song.lyricItems || []).filter((l) => l.t != null);
+    const handOf = (g) => {
+      const hs = Object.keys(song.handStaves || {}).filter((h) => song.handStaves[h].includes(g));
+      return hs.length === 1 ? hs[0] : null;
+    };
+    m.lyrics = items.length
+      ? items.map((l) => ({ tick: Math.round(secToTick(l.t)), text: l.text, joinNext: !!l.joinNext, brk: !!l.brk, color: l.color || null, hand: l.g != null ? handOf(l.g) : null }))
+      : (song.lyrics || []).filter((l) => l.t != null).map((l) => ({ tick: Math.round(secToTick(l.t)), text: l.text, joinNext: !!l.joinNext, brk: !!l.brk, color: l.color || null, hand: null }));
     m.parts = [{ id: 'R', name: 'Right hand', program: 0 }, { id: 'L', name: 'Left hand', program: 0 }]
       .concat((song.melodies || []).map((x) => ({ id: x.id, name: x.name, program: x.program || 0 })));
     // (any part a note names that isn't listed)
@@ -160,20 +168,26 @@
   }
   // Each part a track: the hands named so Karambit knows them, the other instruments with their own sound
   // (an instrument other than a piano, so they're read back as parts of their own)
-  function toMidi(m) {
+  // (withFound: the found parts too, as "Found: ..." tracks, as Song to parts writes them: for a song with no notes of its own)
+  function toMidi(m, withFound) {
     const head = [{ tick: 0, order: 0, data: meta(0x03, text(m.title || 'Song')) }];
     for (const t of m.tempos) head.push({ tick: t.tick, order: 1, data: meta(0x51, [(t.uspq >> 16) & 255, (t.uspq >> 8) & 255, t.uspq & 255]) });
     for (const t of m.timeSigs) head.push({ tick: t.tick, order: 2, data: meta(0x58, [t.num, Math.round(Math.log2(t.den)), 24, 8]) });
     for (const k of m.keySigs) head.push({ tick: k.tick, order: 3, data: meta(0x59, [k.fifths & 255, k.minor ? 1 : 0]) });
+    // MIDI lyrics are plain text: the words' colours and staves go in one text event Karambit reads back
+    const style = (m.lyrics || []).filter((l) => l.color || l.hand).map((l) => [l.tick, l.color || 0, l.hand || 0]);
+    if (style.length) head.push({ tick: 0, order: 4, data: meta(0x01, text('karambit:lyrics ' + JSON.stringify(style))) });
     const chunks = [chunk(head)];
-    const used = m.parts.filter((p) => !isFound(p.id) && m.notes.some((n) => n.hand === p.id)); // (found notes are suggestions: not in the file)
+    const used = m.parts.filter((p) => (withFound || !isFound(p.id)) && m.notes.some((n) => n.hand === p.id)); // (found notes are suggestions: not in the file)
     const wordsOn = used.find((p) => P.isMelody(p.id)) || used[0];
     let nextCh = 1;
     for (const p of used) {
       const piano = p.id === 'R' || p.id === 'L';
       const ch = piano ? 0 : nextCh++ === 9 ? nextCh++ : nextCh - 1;
-      const program = piano ? 0 : p.program >= 8 ? p.program : 53; // (53: voice "oohs", for a melody with no instrument)
-      const ev = [{ tick: 0, order: 0, data: meta(0x03, text(piano ? (p.id === 'R' ? 'Right hand' : 'Left hand') : p.name || 'Melody')) }, { tick: 0, order: 1, data: [0xc0 | ch, program & 127] }];
+      const found = isFound(p.id);
+      const program = piano ? 0 : found ? p.program || 0 : p.program >= 8 ? p.program : 53; // (53: voice "oohs", for a melody with no instrument)
+      const name = piano ? (p.id === 'R' ? 'Right hand' : 'Left hand') : found ? 'Found: ' + (p.name || '').replace(/^found\s*:?\s*/i, '').replace(/^./, (c) => c.toUpperCase()) : p.name || 'Melody';
+      const ev = [{ tick: 0, order: 0, data: meta(0x03, text(name)) }, { tick: 0, order: 1, data: [0xc0 | ch, program & 127] }];
       for (const n of m.notes) {
         if (n.hand !== p.id) continue;
         const v = Math.max(1, Math.min(127, Math.round(n.vel || 80)));
@@ -249,7 +263,8 @@
     song: { label: 'Song', color: '#ffb547', tip: 'A recording of the song' },
     voice: { label: 'Voice', color: '#5fd1a5', tip: 'The singing on its own (the vocals.wav from Song-to-melody), or any second recording' },
   };
-  const blankTrack = () => ({ el: null, data: null, blob: null, rate: 44100, name: '', url: '' });
+  // (buf: the decoded recording, which the editor plays on the notes' own audio clock; el: an audio element, for the piano view)
+  const blankTrack = () => ({ el: null, buf: null, data: null, blob: null, rate: 44100, name: '', url: '' });
   const tracks = { song: blankTrack(), voice: blankTrack() };
   let audioOffset = 0;
   const loaded = () => ['song', 'voice'].filter((k) => tracks[k].data);
@@ -281,7 +296,7 @@
     const mono = new Float32Array(n);
     for (let c = 0; c < ch; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / ch; }
     const t = tracks[k];
-    t.data = mono; t.blob = blob; t.rate = buf.sampleRate; t.name = name;
+    t.data = mono; t.buf = buf; t.blob = blob; t.rate = buf.sampleRate; t.name = name;
     t.url = URL.createObjectURL(blob);
     t.el = new Audio(t.url);
     t.el.preload = 'auto';
@@ -326,7 +341,7 @@
 
   // ---------------------------------------------------------------- what you hear: the notes, the song, the voice, each with its volume
   const mix = (() => {
-    const d = { notes: { on: true, vol: 0.8 }, song: { on: true, vol: 0.8 }, voice: { on: true, vol: 0.8 } };
+    const d = { notes: { on: true, vol: 0.8 }, song: { on: true, vol: 0.8 }, voice: { on: true, vol: 0.8 }, found: { vol: 1 } }; // (found: the detected notes, against your own)
     try { const o = JSON.parse(localStorage.getItem('karambit.mix') || '{}'); for (const k in d) if (o[k] && typeof o[k] === 'object') Object.assign(d[k], o[k]); } catch (e) { /* the defaults */ }
     return d;
   })();
@@ -334,7 +349,10 @@
   const hearNotes = () => mix.notes.on;
   function applyMix() {
     P.Synth.setVolume(appLevel() * (mix.notes.on ? mix.notes.vol : 0));
-    for (const k of loaded()) tracks[k].el.volume = mix[k].on ? Math.min(1, mix[k].vol) : 0;
+    for (const k of loaded()) {
+      tracks[k].el.volume = mix[k].on ? Math.min(1, mix[k].vol) : 0;
+      if (play.rec[k]) play.rec[k].gain.gain.value = mix[k].on ? mix[k].vol : 0;
+    }
     localStorage.setItem('karambit.mix', JSON.stringify(mix));
     syncMix();
   }
@@ -409,7 +427,9 @@
   }
 
   // ---------------------------------------------------------------- playback
-  const play = { on: false, ctx: null, t0: 0, s0: 0, next: 0, raf: 0, clickNext: 0, refTimer: 0 };
+  // The recordings start on the same audio clock as the notes, sample for sample: an audio element seeking in an
+  // MP3 lands only near the spot, and late, so jumping about used to leave them out of step.
+  const play = { on: false, ctx: null, t0: 0, s0: 0, next: 0, raf: 0, clickNext: 0, rec: {} };
   function startPlay() {
     if (play.on || !M) return;
     P.Synth.ensure();
@@ -420,13 +440,18 @@
     play.s0 = tickToSec(playhead);
     play.next = playhead;
     play.clickNext = null;
-    clearTimeout(play.refTimer);
-    const at = play.s0 + audioOffset;
-    for (const el of els()) {
-      if (at >= 0) { el.currentTime = at; el.play().catch(() => {}); }
-      else el.currentTime = 0;
+    const at = play.s0 + audioOffset; // (where in the recordings the playhead is: before they start, if below 0)
+    play.rec = {};
+    for (const k of loaded()) {
+      const t = tracks[k];
+      if (!t.buf || at >= t.buf.duration) continue;
+      const src = ctx.createBufferSource(), gain = ctx.createGain();
+      src.buffer = t.buf;
+      gain.gain.value = mix[k].on ? mix[k].vol : 0;
+      src.connect(gain).connect(ctx.destination);
+      src.start(play.t0 + Math.max(0, -at), Math.max(0, at));
+      play.rec[k] = { src, gain };
     }
-    if (at < 0) play.refTimer = setTimeout(() => play.on && els().forEach((el) => el.play().catch(() => {})), (-at + 0.06) * 1000);
     syncBar();
     play.raf = requestAnimationFrame(tickPlay);
   }
@@ -434,10 +459,11 @@
     if (!play.on) return;
     play.on = false;
     cancelAnimationFrame(play.raf);
-    clearTimeout(play.refTimer);
-    els().forEach((el) => el.pause());
+    for (const r of Object.values(play.rec)) { try { r.src.stop(); } catch (e) { /* not started */ } r.src.disconnect(); r.gain.disconnect(); }
+    play.rec = {};
     P.Synth.stopAll && P.Synth.stopAll();
     syncBar();
+    beatDot();
     draw();
   }
   function tickPlay() {
@@ -452,7 +478,8 @@
       if (n.on >= until) break;
       if (muted.has(n.hand) || hid.has(n.hand) || !hearNotes()) continue;
       const when = play.t0 + (tickToSec(n.on) - play.s0);
-      P.Synth.play(n.midi, tickToSec(n.off) - tickToSec(n.on), n.vel || 80, when);
+      const vel = (n.vel || 80) * (isFound(n.hand) ? mix.found.vol : 1);
+      if (vel >= 1) P.Synth.play(n.midi, tickToSec(n.off) - tickToSec(n.on), vel, when);
     }
     if (metronome) {
       const beat = M.tpq * 4 / ((barsTo(until).slice(-1)[0] || { den: 4 }).den || 4);
@@ -472,11 +499,34 @@
       if (x > W - 80 || x < KEYW) view.scrollTick = Math.max(0, playhead - ((W - KEYW) * 0.15 * M.tpq) / view.ppq);
     }
     if (playhead > songEnd() + M.tpq * 4 && !els().length) { stopPlay(); return; }
-    if (els().length && els().every((el) => el.ended) && playhead > songEnd()) { stopPlay(); return; }
+    if (els().length && loaded().every((k) => sec + audioOffset > tracks[k].buf.duration) && playhead > songEnd()) { stopPlay(); return; }
     $('neTime').textContent = timeText();
     syncBpm();
+    beatDot();
     draw();
     play.raf = requestAnimationFrame(tickPlay);
+  }
+  // The red dot beside Tempo flashes on every beat while playing (bigger on beat 1 of the bar)
+  let dotWas = '';
+  function beatDot() {
+    const dot = $('neBeatDot');
+    let glow = 0, big = false;
+    if (play.on && playhead >= 0) {
+      const bar = barsTo(playhead + 1).filter((b) => b.tick <= playhead + 1e-6).pop();
+      if (bar) {
+        const beat = (playhead - bar.tick) / (M.tpq * 4 / (bar.den || 4));
+        glow = Math.exp(-(beat - Math.floor(beat)) * 7);
+        big = Math.floor(beat) === 0;
+      }
+    }
+    const css = glow < 0.02 ? '' : (0.18 + 0.82 * glow).toFixed(2) + '|' + (big ? 1.35 : 1) + '|' + (glow * 8 * (big ? 1.4 : 1)).toFixed(1);
+    if (css === dotWas) return;
+    dotWas = css;
+    if (!css) { dot.style.opacity = dot.style.transform = dot.style.boxShadow = ''; return; }
+    const [o, sc, bl] = css.split('|');
+    dot.style.opacity = o;
+    dot.style.transform = 'scale(' + sc + ')';
+    dot.style.boxShadow = '0 0 ' + bl + 'px ' + (bl / 3).toFixed(1) + 'px rgba(255,77,77,0.8)';
   }
   function bpmAt(tick) {
     let u = (M.tempos[0] || { uspq: 500000 }).uspq;
@@ -567,7 +617,8 @@
     cv.style.width = box.width + 'px';
     cv.style.height = box.height + 'px';
     clampScroll();
-    draw();
+    // (painted now, not on the next frame: a canvas is blank once its size is set, and would show black till then)
+    if (M) paint();
   }
   function clampScroll() {
     if (!PV()) {
@@ -975,7 +1026,8 @@
       const dbl = lastEmpty && now - lastEmpty.t < 400 && Math.abs(p.x - lastEmpty.x) < 6 && Math.abs(p.y - lastEmpty.y) < 6;
       lastEmpty = dbl ? null : { t: now, x: p.x, y: p.y };
       if (tool === 'draw' || dbl) {
-        // a new note, where clicked, as long as the last one (drag to make it longer)
+        // a new note, where clicked, as long as the last one: drag to move it into place before letting go (or
+        // nudge it with the arrow keys); its end, dragged afterwards, makes it longer
         const m = midiAtP(p);
         if (m < LO || m > HI) return;
         begin();
@@ -986,7 +1038,7 @@
         M.notes.sort((a, b) => a.on - b.on || a.midi - b.midi);
         sel = new Set([n]);
         preview(m);
-        drag = { kind: 'resize', anchor: n, start: p, orig: [[n, n.on, n.off, n.midi]], created: true };
+        drag = { kind: 'move', anchor: n, start: p, orig: [[n, n.on, n.off, n.midi]], lastMidi: m, created: true };
         draw();
         return;
       }
@@ -1044,6 +1096,7 @@
       draw(); syncBar();
       return;
     }
+    drag.lastP = p;
     const dx = tickAtP(p) - tickAtP(drag.start);
     const [, aOn, aOff] = drag.orig.find((o) => o[0] === drag.anchor);
     if (drag.kind === 'move') {
@@ -1061,6 +1114,21 @@
       const d = newOff - aOff;
       for (const [n, on, off] of drag.orig) n.off = Math.max(on + minLen, off + d);
     }
+    draw();
+  }
+  // (the drag goes on from where the notes are now, from the pointer where it is)
+  function rebaseDrag() {
+    drag.orig = drag.orig.map(([n]) => [n, n.on, n.off, n.midi]);
+    drag.start = drag.lastP || drag.start;
+    drag.lastMidi = drag.anchor.midi;
+  }
+  // the arrow keys while dragging notes: a step (or a key) at a time, the mouse still down
+  function nudgeDrag(dt, dm) {
+    const list = drag.orig.map((o) => o[0]);
+    if (list.some((n) => n.on + dt < 0 || n.midi + dm < LO || n.midi + dm > HI)) return;
+    for (const n of list) { n.on += dt; n.off += dt; n.midi += dm; }
+    rebaseDrag();
+    if (dm) preview(drag.anchor.midi);
     draw();
   }
   function onUp() {
@@ -1495,19 +1563,24 @@
   // (kept with the song, apart from its file: id|found in the recordings' store)
   function saveFound(id) {
     const found = { parts: M.parts.filter((p) => isFound(p.id)), notes: M.notes.filter((n) => isFound(n.hand)) };
-    return refStore('readwrite', (s) => (found.parts.length ? s.put({ id: id + '|found', found }) : s.delete(id + '|found'))).catch((e) => console.warn(e));
+    return refStore('readwrite', (s) => s.put({ id: id + '|found', found })).catch((e) => console.warn(e)); // (none left is kept too)
   }
-  async function loadFound(id) {
+  async function loadFound(id, draftBack) {
     for (const k of ['song', 'voice']) {
       try {
         const r = await refStore('readonly', (st) => st.get(id + '|heat-' + k));
         if (r && r.u8 && tracks[k].data) { heat[k] = { u8: r.u8, n: r.n, chunks: null }; draw(); }
       } catch (e) { console.warn(e); }
     }
-    if (M.parts.some((p) => isFound(p.id))) return; // (a draft brought them back already)
+    if (draftBack) return; // (the draft brought them back already)
     try {
       const r = await refStore('readonly', (s) => s.get(id + '|found'));
-      if (!r || !r.found || !r.found.parts.length) return;
+      if (!r || !r.found) return;
+      // (as last saved: in place of any the song's file has, from Song to parts, which may be older)
+      const same = JSON.stringify(M.parts.filter((p) => isFound(p.id))) === JSON.stringify(r.found.parts) && JSON.stringify(M.notes.filter((n) => isFound(n.hand))) === JSON.stringify(r.found.notes);
+      if (same) return;
+      M.parts = M.parts.filter((p) => !isFound(p.id));
+      M.notes = M.notes.filter((n) => !isFound(n.hand));
       M.parts.push(...r.found.parts);
       M.notes.push(...r.found.notes);
       M.notes.sort((a, b) => a.on - b.on || a.midi - b.midi);
@@ -1805,6 +1878,7 @@
     $('neDet').title = shown < fp.length ? `${shown} of the ${fp.length} detected parts showing. Click to see them, keep some, or hide or delete them` : 'The notes Karambit found in the recording, one part per kind of sound. Click to see them, keep some, or hide or delete them';
     if (pop.hidden) return;
     pop.innerHTML = `<div class="ip-h">Detected notes</div>
+      <label class="ne-dvol" title="How loud the detected notes play, next to your own notes"><span>Volume</span><input type="range" data-dvol min="0" max="100" value="${Math.round(mix.found.vol * 100)}" aria-label="Detected notes volume"><b>${Math.round(mix.found.vol * 100)}%</b></label>
       <div class="ne-dlist">${fp.map((p) => partChip(p, counts)).join('')}</div>
       <div class="ne-dfoot"><button data-all>${allOff ? 'Show them all' : 'Hide them all'}</button><button data-wipe class="danger">Delete them all</button></div>
       <p class="ne-tnote">Click one to draw in it, or to move the selected notes there. Right-click one to keep its notes. <b>Alt+click</b> a ghost note to copy it into the part you're drawing in.</p>`;
@@ -1815,7 +1889,14 @@
     $('neDet').onclick = (e) => { e.stopPropagation(); show(pop.hidden); };
     $('neDetEye').onclick = () => { const fp = foundParts().map((p) => p.id); hideFound(fp, !fp.every((id) => hid.has(id))); };
     document.addEventListener('pointerdown', (e) => { if (!pop.hidden && !e.target.closest('.ne-detwrap, #neMenu')) show(false); });
+    pop.addEventListener('input', (e) => {
+      if (e.target.dataset.dvol == null) return;
+      mix.found.vol = +e.target.value / 100;
+      e.target.nextElementSibling.textContent = e.target.value + '%';
+      localStorage.setItem('karambit.mix', JSON.stringify(mix));
+    });
     pop.onclick = (e) => {
+      if (e.target.closest('.ne-dvol')) return;
       const hb = e.target.closest('[data-hide]');
       if (hb) { hideFound([hb.dataset.hide], !hid.has(hb.dataset.hide)); return; }
       if (e.target.closest('[data-all]')) { const fp = foundParts().map((p) => p.id); hideFound(fp, !fp.every((id) => hid.has(id))); return; }
@@ -2119,7 +2200,7 @@
     const k = e.key, ctrl = e.ctrlKey || e.metaKey;
     const act = (fn) => { e.preventDefault(); fn(); };
     if (k === ' ') return act(() => (play.on ? stopPlay() : startPlay()));
-    if (k === 'Escape') return act(() => { if (sel.size) { sel.clear(); draw(); syncBar(); } else close(false, true); });
+    if (k === 'Escape') return act(() => { if (sel.size) { sel.clear(); draw(); syncBar(); } else close(false, !backToSong); });
     if (k === 'Home') return act(() => { stopPlay(); playhead = 0; view.scrollTick = 0; syncBar(); draw(); });
     if (ctrl && (k === 'z' || k === 'Z')) return act(() => (e.shiftKey ? redo() : undo()));
     if (ctrl && (k === 'y' || k === 'Y')) return act(redo);
@@ -2138,6 +2219,9 @@
     if (!ctrl && (k === 'm' || k === 'M')) return act(() => { metronome = !metronome; syncBar(); });
     const pitchKeys = PV() ? ['ArrowRight', 'ArrowLeft'] : ['ArrowUp', 'ArrowDown'];
     const timeKeys = PV() ? ['ArrowUp', 'ArrowDown'] : ['ArrowRight', 'ArrowLeft'];
+    if (drag && (drag.kind === 'move' || drag.kind === 'resize') && (pitchKeys.includes(k) || timeKeys.includes(k))) {
+      return act(() => (pitchKeys.includes(k) ? nudgeDrag(0, (k === pitchKeys[0] ? 1 : -1) * (e.shiftKey ? 12 : 1)) : nudgeDrag((k === timeKeys[0] ? 1 : -1) * (e.shiftKey ? barLen() : snapDiv ? snapTicks() : M.tpq / 4), 0)));
+    }
     if (pitchKeys.includes(k)) return act(() => shiftPitch((k === pitchKeys[0] ? 1 : -1) * (e.shiftKey ? 12 : 1)));
     if (timeKeys.includes(k)) return act(() => shiftTime((k === timeKeys[0] ? 1 : -1) * (e.shiftKey ? barLen() : snapDiv ? snapTicks() : M.tpq / 4)));
   }
@@ -2230,13 +2314,14 @@
       `<button id="neAddPart" class="ne-add" title="Add a part: a singer's melody, another instrument">+ Part</button>`;
     syncDet(counts);
     const n = sel.size;
-    $('neSel').hidden = !n;
+    $('neSel').classList.toggle('none', !n); // (its room kept when nothing is selected, so the notes below don't jump)
     $('neSelCount').textContent = n + ' selected';
     syncTempos();
     const ts = M.timeSigs[0] || { num: 4, den: 4 };
     $('neTimeSig').value = ts.num + '/' + ts.den;
     const k = M.keySigs[0] || { fifths: 0, minor: false };
     $('neKey').value = k.fifths + '|' + (k.minor ? 1 : 0);
+    syncFoundKey(k);
     $('neScale').classList.toggle('on', scaleDim);
     $('neScale').setAttribute('aria-pressed', scaleDim);
     if (document.activeElement !== $('neTitle')) $('neTitle').value = M.title;
@@ -2246,6 +2331,27 @@
     $('neRedo').disabled = !redoStack.length;
     $('neReset').hidden = !(source && source.edited);
     $('neSave').textContent = source && source.libId && source.kind === 'midi' ? 'Save' : 'Save to library';
+  }
+
+  // The key the notes sound like they're in, worked out from them (your own notes; the found ones while
+  // there are none), shown small beside the key the song is set to. Clicking it sets the song to it.
+  let foundKey = null, foundSig = '';
+  function syncFoundKey(k) {
+    const own = realNotes(), list = own.length ? own : M.notes;
+    const sig = list.length + ':' + (list.length ? list[0].on + '/' + list[list.length - 1].off : '') + ':' + undoStack.length;
+    if (sig !== foundSig) {
+      foundSig = sig;
+      foundKey = list.length >= 8 ? P.songKey({ notes: list.map((n) => ({ midi: n.midi, dur: tickToSec(n.off) - tickToSec(n.on) })) }) : null;
+    }
+    const b = $('neFoundKey');
+    b.hidden = !foundKey;
+    if (!foundKey) return;
+    const same = foundKey.fifths === k.fifths && foundKey.minor === !!k.minor;
+    b.textContent = 'found: ' + foundKey.name;
+    b.classList.toggle('same', same);
+    b.disabled = same;
+    b.title = same ? 'The notes sound like they’re in ' + foundKey.name + ', the key the song is set to'
+      : 'The notes sound like they’re in ' + foundKey.name + '. Click to set the song to it (the notes stay as they are)';
   }
 
   function fillKeySelect() {
@@ -2260,7 +2366,12 @@
 
   // ---------------------------------------------------------------- open, save, close
   const isOpen = () => !$('noteEditor').hidden;
+  // Where Back goes: to the song you were practising when the editor was opened from it ("Edit notes"),
+  // else (a new song, or editing from the library) to the library
+  let backToSong = false;
   async function open(opts = {}) {
+    backToSong = !!opts.fromSong && !opts.fresh;
+    $('neBack').title = backToSong ? 'Back to the song (Esc)' : 'Back to your songs (Esc)';
     const st = S();
     if (st.playing) P.app.togglePlay();
     const key = opts.fresh ? 'new' : st.songKey;
@@ -2274,13 +2385,14 @@
       if (!song || !song.notes || song.chordOnly) { P.app.showToast('This song has no notes to edit. A chord sheet is edited as text.', 4000); return; }
       M = fromSong(song, (entry && entry.title) || song.title || 'Song');
     }
-    savedMidi = opts.fresh ? null : toMidi(M); // (as it is in the library)
+    savedMidi = opts.fresh ? null : fileBytes(); // (as it is in the library)
     // unsaved edits from last time
     const dr = readDraft();
     if (dr && dr.key === key && dr.model && confirm(`You have edits to "${dr.model.title}" from ${new Date(dr.at).toLocaleString()} that weren't saved. Bring them back?`)) {
       M = dr.model;
       dirty = true;
     } else dirty = false;
+    const draftBack = dirty;
     segCache = null;
     sel = new Set();
     undoStack = []; redoStack = [];
@@ -2314,7 +2426,7 @@
     // the recording kept with this song
     if (libId) {
       await loadKept(libId);
-      await loadFound(libId);
+      await loadFound(libId, draftBack);
     }
     syncFind();
     syncCheck();
@@ -2350,27 +2462,26 @@
     const at = savedAt ? ' at ' + new Date(savedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
     if (!dirty) return source && source.fresh ? '' : 'Saved' + at;
     if (!opt.auto || !canAutoSave()) return 'Not saved yet';
-    if (!realNotes().length) return source.fresh || !source.libId ? 'Not saved yet: keep or draw some notes first' : savedAt > changedAt ? 'Found notes saved' + at + ' · the song needs notes of its own' : 'Saving…';
+    if (!realNotes().length && (source.fresh || !source.libId)) return 'Not saved yet: keep or draw some notes first';
+    if (!realNotes().length && (source.kind !== 'midi' || !M.notes.length)) return savedAt > changedAt ? 'Found notes saved' + at : 'Saving…';
     return 'Saving…';
   }
   const canAutoSave = () => source && ((source.libId && source.kind === 'midi') || source.fresh);
+  // the song's file as it would be saved now (with only found notes, those go in it, so it still has notes)
+  const fileBytes = () => toMidi(M, !realNotes().length);
   async function autoSave() {
-    // (only found notes so far: those are kept, apart from the song's file)
-    if (opt.auto && isOpen() && dirty && !autoBusy && M && !realNotes().length && source && source.libId) {
+    // (only found notes, in a song that can't take them into its file: those are kept apart from it)
+    if (opt.auto && isOpen() && dirty && !autoBusy && M && !realNotes().length && source && source.libId && (source.kind !== 'midi' || !M.notes.length)) {
       autoBusy = true;
-      try {
-        await saveFound(source.libId);
-        // (the song itself didn't change: nothing more to save)
-        if (sameBytes(toMidi(M), savedMidi)) { dirty = false; dropDraft(); }
-        savedAt = Date.now();
-      } catch (e) { console.warn('Autosave failed:', e); } finally { autoBusy = false; syncBar(); }
+      try { await saveFound(source.libId); savedAt = Date.now(); } catch (e) { console.warn('Autosave failed:', e); } finally { autoBusy = false; syncBar(); }
       return;
     }
-    if (!opt.auto || !isOpen() || !dirty || autoBusy || drag || !M || !realNotes().length || !canAutoSave()) return;
+    if (!opt.auto || !isOpen() || !dirty || autoBusy || drag || !M || !canAutoSave()) return;
+    if (!M.notes.length || (source.fresh && !realNotes().length)) return; // (nothing to save yet)
     autoBusy = true;
     syncBar();
     try {
-      const bytes = toMidi(M);
+      const bytes = fileBytes();
       const title = (M.title || 'Song').trim() || 'Song';
       if (source.fresh) {
         const { entry } = await P.Library.add(new File([bytes], title.replace(/[\\/:*?"<>|]/g, ' ') + '.mid'), { buf: bytes.buffer, title, custom: true });
@@ -2384,7 +2495,7 @@
       await saveFound(source.libId);
       // (only if nothing changed while it saved)
       savedMidi = bytes;
-      if (sameBytes(toMidi(M), bytes)) { dirty = false; dropDraft(); }
+      if (sameBytes(fileBytes(), bytes)) { dirty = false; dropDraft(); }
       stale = true;
       savedAt = Date.now();
     } catch (e) {
@@ -2395,9 +2506,9 @@
 
   async function save(asNew) {
     if (!M) return;
-    if (!realNotes().length) { P.app.showToast(M.notes.length ? 'Keep some found notes first (right-click a Found part), or add your own.' : 'Add some notes first.', 3000); return; }
+    if (!M.notes.length) { P.app.showToast('Add some notes first.', 3000); return; }
     stopPlay();
-    const bytes = toMidi(M);
+    const bytes = fileBytes();
     let title = (M.title || 'Song').trim() || 'Song';
     if (asNew && !source.fresh && title === (S().song && S().song.title)) { title += ' (copy)'; M.title = title; }
     try {
@@ -2442,7 +2553,7 @@
     source.edited = false;
     source.kind = entry.kind;
     M = fromSong(song, entry.title);
-    savedMidi = toMidi(M);
+    savedMidi = fileBytes();
     segCache = null; sel.clear(); undoStack = []; redoStack = []; dirty = false;
     syncBar(); draw();
     P.app.showToast('Back to the original file.', 3000);
@@ -2481,11 +2592,11 @@
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('keyup', (e) => { if (isOpen() && !(P.Theory && P.Theory.isOpen)) e.stopImmediatePropagation(); }, true);
-    $('noteEditBtn').onclick = () => open();
+    $('noteEditBtn').onclick = () => open({ fromSong: true });
     $('newSongBtn').onclick = () => open({ fresh: true });
     $('editMidiBtn').onclick = () => $('editMidiFile').click();
     $('editMidiFile').onchange = () => { const f = $('editMidiFile').files[0]; $('editMidiFile').value = ''; if (f) editFile(f); };
-    $('neBack').onclick = () => close(false, true);
+    $('neBack').onclick = () => close(false, !backToSong);
     $('neSave').onclick = () => save(false);
     $('neSaveNew').onclick = () => save(true);
     $('neReset').onclick = resetEdits;
@@ -2596,6 +2707,12 @@
       else Object.assign(M.timeSigs[0], { num, den });
       commit();
     };
+    $('neFoundKey').onclick = () => {
+      if (!foundKey) return;
+      $('neKey').value = foundKey.fifths + '|' + (foundKey.minor ? 1 : 0);
+      $('neKey').onchange();
+      $('neFoundKey').blur();
+    };
     $('neKey').onchange = () => {
       const [f, mi] = $('neKey').value.split('|').map(Number);
       begin();
@@ -2662,7 +2779,7 @@
     if (!M || !M.notes.length) { P.app.showToast('Add some notes first.', 3000); return; }
     stopPlay();
     let song;
-    try { song = P.parseMidi(toMidi(M).buffer); } catch (e) { P.app.showToast("Couldn't show it: " + esc(e.message), 6000); return; }
+    try { song = P.parseMidi(fileBytes().buffer); } catch (e) { P.app.showToast("Couldn't show it: " + esc(e.message), 6000); return; }
     const at = tickToSec(playhead);
     await P.app.loadSong(song, M.title, 'edit:' + (source.libId || 'new'), 'piano');
     if (at > 0.5) P.app.seekTo(at);
@@ -2706,6 +2823,20 @@
   }
 
   // A MIDI file opened straight into the editor (a transcription to fix up): kept under Create
+  // A MIDI file of a song with only some of its notes (an easier version without its ghost notes),
+  // keeping the song's tempo, time and key signatures and words. (Leaves the editor's own song alone.)
+  function songMidi(song, title, keep) {
+    const prev = [M, segCache];
+    try {
+      const m = fromSong(song, title);
+      M = m; segCache = null;
+      const st = (sec) => Math.max(0, Math.round(secToTick(sec)));
+      m.notes = song.notes.filter(keep).map((n) => ({ midi: n.midi, on: st(n.start), off: Math.max(st(n.start) + 1, st(n.start + n.dur)), hand: n.hand || 'R', vel: n.vel || 80 }))
+        .sort((a, b) => a.on - b.on || a.midi - b.midi);
+      return toMidi(m);
+    } finally { [M, segCache] = prev; }
+  }
+
   async function editFile(file) {
     try {
       const { entry } = await P.Library.add(file, { custom: true });
@@ -2719,7 +2850,7 @@
     }
   }
 
-  P.NoteEditor = { editFile, dropFiles, get previewing() { return peek.on; }, open, close, get isOpen() { return isOpen(); }, toMidi, fromSong };
+  P.NoteEditor = { songMidi, editFile, dropFiles, get previewing() { return peek.on; }, open, close, get isOpen() { return isOpen(); }, toMidi, fromSong };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
   else wire();
 })();

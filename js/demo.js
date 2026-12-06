@@ -69,6 +69,11 @@
   }
 
   const DEMOS = {
+    mary: ['Mary Had a Little Lamb', 92, 4,
+      `E4 D4 C4 D4 | E4 E4 E4:2 | D4 D4 D4:2 | E4 G4 G4:2 |
+       E4 D4 C4 D4 | E4 E4 E4 E4 | D4 D4 E4 D4 | C4:4`,
+      `C3:4 | C3:4 | G2:4 | C3:4 |
+       C3:4 | C3:4 | G2:4 | C3:4`, 'Traditional'],
     ode: ['Ode to Joy (Beethoven)', 100, 4,
       `E4 E4 F4 G4 | G4 F4 E4 D4 | C4 C4 D4 E4 | E4:1.5 D4:0.5 D4:2 |
        E4 E4 F4 G4 | G4 F4 E4 D4 | C4 C4 D4 E4 | D4:1.5 C4:0.5 C4:2`,

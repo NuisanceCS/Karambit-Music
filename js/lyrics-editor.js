@@ -85,6 +85,10 @@
       if (!P.ScorePage.editable) return;
       surf = P.ScorePage.lyrics;
     } else {
+      if (!S.song.xml) {
+        P.app.showToast('This song has no sheet music, and words are added by clicking notes in the sheet music.', 5000);
+        return;
+      }
       if (!P.Sheet.ready || $('sheetWrap').classList.contains('hidden')) {
         P.app.showToast('Turn on <b>Show sheet music</b> in Settings to edit lyrics: you pick notes in the sheet.');
         return;
@@ -345,10 +349,10 @@
     el.style.height = Math.min(w.bottom, r.bottom + 26) - Math.max(w.top, r.top - 26) + 'px';
   }
 
-  // the Edit lyrics button sits at the left of the lyrics bar (or just above the keyboard when there's no bar)
+  // the Edit lyrics button sits at the left of the lyrics bar (or just above the keyboard with the lyrics turned off)
   function placeButton() {
     const btn = $('lyrEditBtn');
-    const show = canEdit() && P.Sheet.ready && S.instrument !== 'guitar' && !P.ScorePage.open;
+    const show = canEdit() && S.instrument !== 'guitar' && !P.ScorePage.open;
     if (btn.hidden === show) btn.hidden = !show;
     if (!show) return;
     const g = P.Renderer.geometry;

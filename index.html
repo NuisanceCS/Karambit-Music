@@ -199,12 +199,28 @@
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h5M5.5 9.5 8 12l-2.5 2.5M21 12h-5M18.5 9.5 16 12l2.5 2.5"/><path d="M12 5v14"/></svg>
       <span class="lbl" id="fitLbl">Fit keys</span>
     </button>
+    <div id="levelWrap" class="level-wrap">
+      <button id="levelBtn" class="part-sel level-btn" aria-haspopup="true" aria-expanded="false" title="Difficulty: Hard, Medium and Easy turn more and more of the notes into ghosts (faint notes you don't have to play). Nothing is deleted"><span id="levelLbl">Full song</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <div id="levelPop" class="move-menu level-pop" hidden>
+        <button data-level="full"><span>Full song</span><i>✓</i></button>
+        <button data-level="hard"><span>Hard</span><i>✓</i></button>
+        <button data-level="medium"><span>Medium</span><i>✓</i></button>
+        <button data-level="easy"><span>Easy</span><i>✓</i></button>
+        <label class="level-vol" title="How loud Karambit plays the ghost notes for you. All the way left: silent">
+          <span>Ghost notes</span>
+          <input id="ghostVol" type="range" min="0" max="100" step="5" value="0" aria-label="Ghost note volume">
+          <b id="ghostVolOut">Off</b>
+        </label>
+        <button id="levelSave" class="level-save" title="Save this easier version as a song of its own, without the ghost notes: check it over in the note editor, then play it or make a video of it like any other song"><span>Save as a new song</span></button>
+      </div>
+    </div>
     
     </div>
     <span class="tb-sep"></span>
     <div class="tb-group tools">
     <label class="speed" title="Practice speed. Double-click to go back to 100%">
     <span>Speed</span>
+    <i id="beatDot" class="beat-dot" aria-hidden="true"></i>
     <input id="tempo" type="range" min="25" max="150" step="5" value="100">
     <output id="tempoOut">100%</output>
   </label>
@@ -414,6 +430,9 @@
       <p><b>How it works:</b> pick a song, click <b>Mic off</b> (top right) to turn listening on, and put the laptop near your piano. In <b>Wait for me</b> mode the song pauses until you play the glowing keys. Blue is your right hand and orange your left.</p>
       <p>Only have a PDF or a photo of the music? Turn it into MusicXML with the free app <a href="https://github.com/Audiveris/audiveris/releases" target="_blank" rel="noopener">Audiveris</a>, then import the .mxl file. Many songs on musescore.com can also be downloaded as MusicXML.</p>
     </div>
+
+    <h2 class="lib-sub piano-only not-create">Skill progression</h2>
+    <div id="libSkill" class="sk piano-only not-create"></div>
   </div>
 </div>
 
@@ -540,7 +559,7 @@
       <span class="ne-box-h">Edit</span>
       <div id="neTool" class="seg ne-tool" role="group" aria-label="Tool">
         <button data-v="select" title="Select (V): click a note, drag to move it, drag its end to stretch it, drag on empty space to select a group. Double-click empty space to add a note">Select</button>
-        <button data-v="draw" title="Draw (B): click to add a note, drag to make it longer. Right-click deletes">Draw</button>
+        <button data-v="draw" title="Draw (B): click to add a note, and drag before letting go to move it into place (the arrow keys nudge it too). Drag a note's end to make it longer. Right-click deletes">Draw</button>
       </div>
       <label class="ne-field" title="The grid notes snap to">Snap
         <select id="neSnap">
@@ -562,6 +581,7 @@
     </div>
     <div class="ne-box" aria-label="Tempo">
       <span class="ne-box-h">Tempo</span>
+      <i id="neBeatDot" class="beat-dot" aria-hidden="true"></i>
       <label class="ne-field"><input id="neTempo" type="number" min="20" max="400" step="1" aria-label="Tempo, beats per minute"> BPM</label>
       <div class="ne-tmwrap">
         <button id="neTempos" class="ne-tempos" title="The song's tempos: each part of the song with its own speed. Pick one to change its BPM, join two, or add a change" aria-haspopup="true"></button>
@@ -576,12 +596,13 @@
     <div class="ne-box" aria-label="Key">
       <span class="ne-box-h">Key</span>
       <select id="neKey" aria-label="Key"></select>
+      <button id="neFoundKey" class="ne-found-key" hidden></button>
       <button id="neScale" class="ne-tog" aria-pressed="false" title="Dim the keys that aren't in this key, so the ones that are stand out">Only this key</button>
     </div>
   </div>
   <div class="ne-bar ne-bar2">
     <div id="neParts" class="ne-parts"></div>
-    <div id="neSel" class="ne-grp ne-sel" hidden>
+    <div id="neSel" class="ne-grp ne-sel none">
       <span id="neSelCount"></span>
       <select id="neSelPart" aria-label="Move the selected notes to a part"><option value="">Move to part…</option></select>
       <button id="neDel" title="Delete the selected notes (Delete)">Delete</button>
@@ -674,12 +695,21 @@
           <label><input type="checkbox" id="vsOutline"> Outline</label>
         </div>
       </section>
+      <section id="vsKeySec" class="vs-sec">
+        <h4>Keys</h4>
+        <div class="vs-grid">
+          <span>Type</span>
+          <div id="vsKeyType" class="seg"><button data-v="modern">Modern</button><button data-v="short">Short</button><button data-v="3d">3D</button><button data-v="old">Old piano</button></div>
+          <span>White keys</span><input type="color" id="vsKeyWhite">
+          <span>Black keys</span><input type="color" id="vsKeyBlack">
+          <span>Darkness</span><div class="vs-slider"><input type="range" id="vsKeyShade" min="0" max="100" step="1"><output></output></div>
+        </div>
+      </section>
       <section id="vsFxSec" class="vs-sec">
         <h4>Effects</h4>
         <div class="vs-grid">
           <span>Key light</span><div class="vs-slider"><input type="range" id="vsKeyGlow" min="0" max="200" step="1"><output></output></div>
           <span>Sparks</span><div class="vs-slider"><input type="range" id="vsSparks" min="0" max="100" step="1"><output></output></div>
-          <span>Key darkness</span><div class="vs-slider"><input type="range" id="vsKeyShade" min="0" max="100" step="1"><output></output></div>
         </div>
         <div class="vs-checks">
           <label><input type="checkbox" id="vsLanes"> Lane lines</label>
@@ -770,6 +800,7 @@
 <script src="js/parsers.js"></script>
 <script src="js/midi2xml.js"></script>
 <script src="js/chords.js"></script>
+<script src="js/difficulty.js"></script>
 <script src="js/guitar.js"></script>
 <script src="js/transpose.js"></script>
 <!-- A print-ready copy of the Score page (black on white), drawn only while a PDF is made -->
@@ -796,6 +827,8 @@
 <script src="js/theory-song.js"></script>
 <script src="js/theory-learn.js"></script>
 <script src="js/theory-practice.js"></script>
+<script src="js/theory-ear.js"></script>
+<script src="js/skill-path.js"></script>
 <script src="js/theory-rhythm.js"></script>
 <script src="js/theory-guitar.js"></script>
 <script src="js/mp4.js"></script>

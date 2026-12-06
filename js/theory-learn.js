@@ -242,10 +242,11 @@
       </div>
       <div class="th-bar"><span class="th-dim">Root:</span>${rootChips(iRoot, 'iroot')}</div>
       <div class="th-bar"><span class="th-dim">Chord:</span><div class="th-chips">${INV_TYPES.map((t) => `<button data-itype="${t[0]}" class="${t[0] === type[0] ? 'on' : ''}">${esc(t[1])}</button>`).join('')}</div></div>
+      ${L.fingerBar()}
       <div class="th-grid th-inv">${invs.map((v) => `<button class="th-card" ${data(v.midis)} title="Play ${esc(v.symbol)}">
         <span class="th-num">${esc(INV_NAMES[v.k])}</span><span class="th-sym">${esc(v.symbol)}</span>
         <span class="th-notes">${esc(v.names.join(' '))} (bottom to top)</span>
-        ${keys(v.midis, v.rootMidi, Math.min(...v.midis), Math.max(...v.midis))}
+        ${keys(v.midis, v.rootMidi, Math.min(...v.midis), Math.max(...v.midis), L.fingersFor(v.midis, L.fingerHand))}
         <span class="th-dim th-small">${esc(INV_ABOUT[v.k])}</span></button>`).join('')}</div>
       <h4 class="th-h">Hear the difference</h4>
       <p class="th-dim">The same four chords (I – IV – V – I in ${esc(keyName)} major), played two ways.</p>

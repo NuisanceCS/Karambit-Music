@@ -1,0 +1,13 @@
+The pieces in the Skill progression (library page), as MIDI files from the Mutopia Project,
+https://www.mutopiaproject.org (free sheet music, typeset by volunteers). Unchanged from Mutopia.
+
+minuet.mid       Menuet in G, BWV Anh. 114 (Petzold, published under Bach)  Bach-Gesellschaft edition    Public domain
+prelude.mid      Bach, Well-Tempered Clavier I, Prelude 1 in C, BWV 846                                    Public domain
+elise.mid        Beethoven, Für Elise, WoO 59                     Breitkopf & Härtel, 1888                Public domain
+gymno.mid        Satie, Gymnopédie No. 1                          Dover edition                           Public domain
+entertainer.mid  Joplin, The Entertainer                          original edition, 1902                  Public domain
+nocturne.mid     Chopin, Nocturne Op. 9 No. 2                     G. Schirmer, 1881                       CC BY-SA 3.0
+                 Typeset by Renato Biolcati Rinaldi for the Mutopia Project (Mutopia-2014/12/18-1590).
+                 https://creativecommons.org/licenses/by-sa/3.0/
+clair.mid        Debussy, Suite bergamasque: Clair de Lune        E. Fromont, 1905                        Public domain
+fantaisie.mid    Chopin, Fantaisie-Impromptu, Op. 66              ed. Herrmann Scholtz                    Public domain
