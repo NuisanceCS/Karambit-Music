@@ -14,10 +14,12 @@ const isMac = process.platform === 'darwin';
 // and allow Claude's test scripts to look inside the running app on a local-only port.
 const isDev = !app.isPackaged;
 if (isDev) app.commandLine.appendSwitch('remote-debugging-port', '9223');
+// (a build started with --background opens the same way: on the second monitor, behind what you're doing)
+const quietWindow = isDev || process.argv.includes('--background');
 
 function createWindow() {
   let place = {};
-  if (isDev) {
+  if (quietWindow) {
     const primary = screen.getPrimaryDisplay();
     const other = screen.getAllDisplays().find((d) => d.id !== primary.id);
     if (other) {
@@ -45,7 +47,7 @@ function createWindow() {
       backgroundThrottling: false, // keep listening and timing steady even when the window is behind another
     },
   });
-  win.once('ready-to-show', () => (isDev ? win.showInactive() : win.show()));
+  win.once('ready-to-show', () => (quietWindow ? win.showInactive() : win.show()));
   win.loadFile(path.join(__dirname, '..', 'index.html'));
 
   // Links (e.g. to Audiveris) open in the normal browser, never inside the app.

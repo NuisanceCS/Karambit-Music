@@ -38,7 +38,7 @@ def main():
     ref = wav.mean(0)
     mean, std = ref.mean(), ref.std()
     with torch.no_grad():
-        sources = apply_model(model, ((wav - mean) / std)[None], device="cpu", shifts=1, split=True, overlap=0.25, progress=True)[0]
+        sources = apply_model(model, ((wav - mean) / std)[None], device="cuda" if torch.cuda.is_available() else "cpu", shifts=1, split=True, overlap=0.25, progress=True)[0]
     sources = sources * std + mean
     names = model.sources
     vocals = sources[names.index("vocals")]

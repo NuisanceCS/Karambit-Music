@@ -26,7 +26,7 @@ def main():
     audio = torch.from_numpy(y)[None]
     torch.set_num_threads(8)
     f0, per = torchcrepe.predict(audio, SR, HOP, 50.0, 1100.0, model="full", batch_size=1024,
-                                 device="cpu", return_periodicity=True, decoder=torchcrepe.decode.viterbi)
+                                 device="cuda" if torch.cuda.is_available() else "cpu", return_periodicity=True, decoder=torchcrepe.decode.viterbi)
     f0, per = f0[0].numpy(), per[0].numpy()
     # loudness per frame
     n = len(f0)

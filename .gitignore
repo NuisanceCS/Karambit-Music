@@ -7,3 +7,5 @@ tools/transcribe/.venv/
 tools/transcribe/models/
 tools/transcribe/out/
 Melodies/
+Song parts/
+__pycache__/

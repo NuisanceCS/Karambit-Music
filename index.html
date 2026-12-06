@@ -139,6 +139,10 @@
         </div>
       </div>
     </div>
+    <button id="noteEditBtn" class="tb-btn" title="Edit this song's notes in a piano roll: fix a transcription, add a part, write your own">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h4M10 12h6M6 16h5"/></svg>
+      <span class="lbl">Edit notes</span>
+    </button>
     <button id="videoBtn" class="tb-btn" title="Make a video of this song">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>
       <span class="lbl">Video</span>
@@ -277,6 +281,13 @@
     <span class="row sound-row"><select id="optSound"></select><button id="soundTry" title="Hear this sound">Try</button></span>
   </label>
   <p id="soundNote" class="hint"></p>
+  <label class="slider">Interface size <small class="hint">(Ctrl + and Ctrl − change it too)</small>
+    <span class="row"><select id="optZoom">
+      <option value="auto">Auto: as big as fits the top bar</option>
+      <option value="0.67">67%</option><option value="0.75">75%</option><option value="0.8">80%</option><option value="0.9">90%</option>
+      <option value="1">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option>
+    </select><span id="zoomNow" class="hint"></span></span>
+  </label>
   <label><input type="checkbox" id="optNames" checked> <span id="optNamesLbl">Show note names</span></label>
   <label id="optOtherRow"><input type="checkbox" id="optOther"> Play the other hand for me</label>
   <label><input type="checkbox" id="optMySound" checked> Make a sound when I use computer keys</label>
@@ -347,19 +358,23 @@
   <div class="lib-inner">
     <div class="lib-head">
       <div>
-        <div class="lib-title-row">
-          <h2 id="libHeading">Your songs</h2>
-          <div id="libInst" class="seg lib-inst" role="radiogroup" aria-label="Piano or guitar songs">
-            <button data-v="piano" role="radio"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v8M12 5v8M16 5v8M8 13v6M12 13v6M16 13v6"/></svg>Piano songs</button>
-            <button data-v="guitar" role="radio"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 10l6-6M18 2l4 4"/><path d="M14.5 9.5a4 4 0 0 0-5.2-.3L8 10.3a3.2 3.2 0 0 0-3.9 1.1 3.5 3.5 0 0 0 .6 4.6l3.3 3.3a3.5 3.5 0 0 0 4.6.6 3.2 3.2 0 0 0 1.1-3.9l1.1-1.3a4 4 0 0 0-.3-5.2z"/><circle cx="10" cy="14" r="1.2"/></svg>Guitar songs</button>
-          </div>
-        </div>
+        <h2 id="libHeading">Your songs</h2>
         <p id="libHint" class="hint">Import MusicXML (.mxl, .musicxml) or MIDI (.mid) once and it stays here: Karambit keeps its own copy, so you can delete the downloaded file afterwards. You can also drag files onto this window.</p>
       </div>
       <div class="row">
-        <button id="importBtn" class="primary">Import songs</button>
+        <button id="importBtn" class="primary not-create">Import songs</button>
+        <button id="newSongBtn" class="primary create-only" title="Write a song from nothing, note by note, in the piano roll">New song</button>
+        <button id="editMidiBtn" class="create-only" title="Open a MIDI file in the note editor, such as a melody from Song-to-melody, to fix it up">Edit a MIDI file</button>
+        <input id="editMidiFile" type="file" accept=".mid,.midi,audio/midi" hidden>
         <button id="libClose" hidden>Back to song</button>
       </div>
+    </div>
+    <div class="lib-switch">
+          <div id="libInst" class="seg lib-inst" role="radiogroup" aria-label="Piano songs, guitar songs or your own">
+            <button data-v="piano" role="radio"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v8M12 5v8M16 5v8M8 13v6M12 13v6M16 13v6"/></svg>Piano songs</button>
+            <button data-v="guitar" role="radio"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 10l6-6M18 2l4 4"/><path d="M14.5 9.5a4 4 0 0 0-5.2-.3L8 10.3a3.2 3.2 0 0 0-3.9 1.1 3.5 3.5 0 0 0 .6 4.6l3.3 3.3a3.5 3.5 0 0 0 4.6.6 3.2 3.2 0 0 0 1.1-3.9l1.1-1.3a4 4 0 0 0-.3-5.2z"/><circle cx="10" cy="14" r="1.2"/></svg>Guitar songs</button>
+          <button data-v="create" role="radio"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/><path d="M3 3v4M1 5h4"/></svg>Create</button>
+          </div>
     </div>
     <div class="lib-cols">
       <section class="lib-col folders-col">
@@ -388,14 +403,14 @@
       </section>
     </div>
 
-    <h2 id="libDemosHead" class="lib-sub">Practice songs</h2>
-    <div id="libDemos" class="lib-list"></div>
+    <h2 id="libDemosHead" class="lib-sub not-create">Practice songs</h2>
+    <div id="libDemos" class="lib-list not-create"></div>
 
-    <div class="lib-tips gtr-only">
+    <div class="lib-tips gtr-only not-create">
       <p><b>How it works:</b> pick a song and click <b>Mic off</b> (top right) to turn listening on. A plugged-in guitar works too: choose its input in <b>Guitar setup</b> (the strings button), which also has the tuner. In <b>Wait for me</b> mode the song pauses until you play the notes landing on the fretboard; in <b>Chords</b> view strum the chord shown and it moves on once most strings ring.</p>
       <p>Chord sheets: save chords-over-words from a chord site as a .txt file (or a ChordPro .cho file) and import it. Tabs: import Guitar Pro files (.gp, .gpx, .gp5, .gp4, .gp3) or MusicXML: they keep the string and fret of every note. If a file has several parts (lead, rhythm, bass), you choose which to learn.</p>
     </div>
-    <div class="lib-tips piano-only">
+    <div class="lib-tips piano-only not-create">
       <p><b>How it works:</b> pick a song, click <b>Mic off</b> (top right) to turn listening on, and put the laptop near your piano. In <b>Wait for me</b> mode the song pauses until you play the glowing keys. Blue is your right hand and orange your left.</p>
       <p>Only have a PDF or a photo of the music? Turn it into MusicXML with the free app <a href="https://github.com/Audiveris/audiveris/releases" target="_blank" rel="noopener">Audiveris</a>, then import the .mxl file. Many songs on musescore.com can also be downloaded as MusicXML.</p>
     </div>
@@ -481,6 +496,117 @@
       <button id="calibDone" class="primary" hidden>Done</button>
     </div>
   </div>
+</div>
+
+<div id="nePeek" class="ne-peek" hidden>
+  <span class="ne-peek-txt">Your edits in the piano view <small>(not saved yet)</small></span>
+  <div id="nePeekMix" class="ne-grp ne-mix"></div>
+  <button id="nePeekBack" class="primary">Back to the editor</button>
+</div>
+<div id="noteEditor" class="vstudio note-editor" hidden>
+  <div class="vs-head ne-head">
+    <button id="neBack" class="vs-back" title="Back to your songs (Esc)">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg> Back
+    </button>
+    <div class="ne-setwrap">
+      <button id="neSetBtn" class="ne-icon" title="Editor settings" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></button>
+      <div id="neSettings" class="ne-settings" hidden>
+        <div class="ip-h">Editor settings</div>
+        <label class="ne-opt"><input type="checkbox" id="neOptFollow"> <span><b>Playhead follows the view</b><small>When you scroll, pan or move the box at the bottom, playing starts from where the keys meet the notes</small></span></label>
+        <label class="ne-opt"><input type="checkbox" id="neOptAuto"> <span><b>Save automatically</b><small>Every 10 seconds while there are changes</small></span></label>
+        <label class="ne-opt ne-opt-row"><span><b>Interface size</b></span> <select id="neOptZoom">
+          <option value="auto">Auto (fits the screen)</option><option value="0.67">67%</option><option value="0.75">75%</option><option value="0.8">80%</option><option value="0.9">90%</option>
+          <option value="1">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option></select></label>
+        <label class="ne-opt ne-opt-row"><span><b>New notes are</b></span> <select id="neOptLen"><option value="1">1/1</option><option value="2">1/2</option><option value="4">1/4</option><option value="8">1/8</option><option value="16">1/16</option><option value="32">1/32</option></select> <small>long</small></label>
+      </div>
+    </div>
+    <div class="ne-titlebox"><input id="neTitle" class="ne-title" spellcheck="false" aria-label="Song title"><span id="neState" class="ne-state"></span></div>
+    <span class="ne-grow"></span>
+    <button id="neTheory" title="Music theory: the song's key and chords, scales, rhythm and practice">Theory</button>
+    <button id="neUndo" class="ne-icon" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+    <button id="neRedo" class="ne-icon" title="Redo (Ctrl+Y)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+    <button id="neReset" title="Go back to the file as it was imported" hidden>Undo all edits</button>
+    <button id="neSaveNew" title="Save a copy in your library, leaving this song as it is">Save as new</button>
+    <button id="neSave" class="primary" title="Save (Ctrl+S)">Save</button>
+  </div>
+  <div class="ne-bar">
+    <div class="ne-box" aria-label="Playing">
+      <span class="ne-box-h">Play</span>
+      <button id="neStart" class="ne-icon" title="Back to the start (Home)"><svg viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zM19 5.5v13L9.5 12z" fill="currentColor"/></svg></button>
+      <button id="nePlay" class="ne-icon ne-play" title="Play or stop (Space)"></button>
+      <span id="neTime" class="ne-time"></span>
+    </div>
+    <div class="ne-box" aria-label="Editing">
+      <span class="ne-box-h">Edit</span>
+      <div id="neTool" class="seg ne-tool" role="group" aria-label="Tool">
+        <button data-v="select" title="Select (V): click a note, drag to move it, drag its end to stretch it, drag on empty space to select a group. Double-click empty space to add a note">Select</button>
+        <button data-v="draw" title="Draw (B): click to add a note, drag to make it longer. Right-click deletes">Draw</button>
+      </div>
+      <label class="ne-field" title="The grid notes snap to">Snap
+        <select id="neSnap">
+          <option value="1">1/4</option><option value="2">1/8</option><option value="4">1/16</option><option value="8">1/32</option>
+          <option value="T8">1/8 triplet</option><option value="T16">1/16 triplet</option><option value="0">Off</option>
+        </select></label>
+      <button id="neQuant" title="Line notes up with the grid (Q): the selected ones, or all of them">Quantize</button>
+    </div>
+    <div class="ne-box" aria-label="View">
+      <span class="ne-box-h">View</span>
+      <div id="neLayout" class="seg ne-layout" role="group" aria-label="Layout">
+        <button data-v="roll" title="Piano roll: time goes across, the keys down the side (Tab switches)">Roll</button>
+        <button data-v="piano" title="Piano: the keys along the bottom and the notes falling onto them, like Karambit shows songs. Edit here the same way (Tab switches)">Piano</button>
+      </div>
+      <span class="ne-zoom" title="Zoom across: more or less of the song on screen (Ctrl+scroll)"><span class="ne-zlbl" aria-hidden="true">↔</span><button id="neZoomOut" class="ne-icon" title="Zoom out across (Ctrl+scroll)">−</button><button id="neZoomIn" class="ne-icon" title="Zoom in across (Ctrl+scroll)">+</button></span>
+      <span class="ne-zoom ne-rowzoom" title="Zoom up and down: taller rows are easier to click, shorter ones fit more keys (Alt+scroll)"><span class="ne-zlbl" aria-hidden="true">↕</span><button id="neRowOut" class="ne-icon" title="Shorter rows: more keys on screen (Alt+scroll)">−</button><button id="neRowIn" class="ne-icon" title="Taller rows: bigger notes to click (Alt+scroll)">+</button></span>
+      <button id="nePiano" title="Try it in Karambit itself: falling notes, the sheet music and the chords. Nothing is saved">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg> Preview</button>
+    </div>
+    <div class="ne-box" aria-label="Tempo">
+      <span class="ne-box-h">Tempo</span>
+      <label class="ne-field"><input id="neTempo" type="number" min="20" max="400" step="1" aria-label="Tempo, beats per minute"> BPM</label>
+      <div class="ne-tmwrap">
+        <button id="neTempos" class="ne-tempos" title="The song's tempos: each part of the song with its own speed. Pick one to change its BPM, join two, or add a change" aria-haspopup="true"></button>
+        <div id="neTempoPop" class="ne-settings ne-tpop" hidden></div>
+      </div>
+      <button id="neClick" class="ne-tog" title="A tick on every beat while it plays (M)">Metronome</button>
+      <button id="neFindBeat" title="Listen to the recording and find its beat: the tempo, any speed changes, and where bar 1 starts. The notes stay where they sound (Ctrl+Z undoes it)">Find the beat</button>
+      <label class="ne-field" title="Time signature">Time <select id="neTimeSig">
+        <option>2/4</option><option>3/4</option><option>4/4</option><option>5/4</option><option>6/4</option><option>3/8</option><option>6/8</option><option>9/8</option><option>12/8</option><option>2/2</option>
+      </select></label>
+    </div>
+    <div class="ne-box" aria-label="Key">
+      <span class="ne-box-h">Key</span>
+      <select id="neKey" aria-label="Key"></select>
+      <button id="neScale" class="ne-tog" aria-pressed="false" title="Dim the keys that aren't in this key, so the ones that are stand out">Only this key</button>
+    </div>
+  </div>
+  <div class="ne-bar ne-bar2">
+    <div id="neParts" class="ne-parts"></div>
+    <div id="neSel" class="ne-grp ne-sel" hidden>
+      <span id="neSelCount"></span>
+      <select id="neSelPart" aria-label="Move the selected notes to a part"><option value="">Move to part…</option></select>
+      <button id="neDel" title="Delete the selected notes (Delete)">Delete</button>
+    </div>
+    <span class="ne-grow"></span>
+    <div id="neDetWrap" class="ne-detwrap" hidden>
+      <button id="neDetEye" class="ne-deteye" title="Show or hide all the detected notes"></button>
+      <button id="neDet" class="ne-det" aria-haspopup="true" title="The notes Karambit found in the recording, one part per kind of sound. Click to see them, keep some, or hide or delete them"></button>
+      <div id="neDetPop" class="ne-settings ne-dpop" hidden></div>
+    </div>
+    <div class="ne-findwrap">
+      <button id="neFind" class="ne-find" title="Let Karambit listen to the Song or Voice recording and guess its notes, into Found parts you can check and keep" aria-haspopup="true">✦ Find notes</button>
+      <div id="neFindPop" class="ne-settings ne-fpop" hidden></div>
+    </div>
+    <div class="ne-checkwrap">
+      <button id="neCheck" class="ne-check" aria-haspopup="true" title="Check your notes against the recording: whether they line up with it, and which ones it doesn't seem to have">✓ Check</button>
+      <div id="neCheckPop" class="ne-settings ne-fpop ne-cpop" hidden></div>
+    </div>
+    <div id="neMix" class="ne-grp ne-mix" title="What you hear while it plays: the notes, a recording of the song, a voice. Click a name to turn it on or off"></div>
+    <span id="neOffWrap" hidden><label class="ne-field" title="How many seconds into the recordings the music starts, so they line up with bar 1">Music starts at <input id="neRefOff" type="number" step="0.05"></label></span>
+    <input id="neRefFile" type="file" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a" hidden>
+  </div>
+  <div class="ne-stage"><canvas id="neCanvas" tabindex="0"></canvas></div>
+  <div class="ne-over" title="The whole song. The red box is what you're looking at: click or drag to move it"><canvas id="neOverview"></canvas></div>
+  <div id="neHelp" class="ne-help"></div>
 </div>
 
 <div id="videoStudio" class="vstudio" hidden>
@@ -677,5 +803,7 @@
 <script src="js/video-studio.js"></script>
 <script src="js/export.js"></script>
 <script src="js/update.js"></script>
+<script src="js/note-editor.js"></script>
+<script src="js/ui-zoom.js"></script>
 </body>
 </html>

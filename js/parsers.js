@@ -163,10 +163,13 @@
     for (const g of groups) {
       g.program = chProgram[g.notes[0].ch] || 0;
       g.keys = g.program <= 7 || /piano|pno|klavier|keys|keyboard|flügel/i.test(g.name);
+      // ("Found: ..." tracks, from Song to parts: notes a detector found, each a part of its own, never the hands)
+      g.found = /^found\b/i.test(g.name);
+      if (g.found) g.keys = false;
     }
     const keyGroups = groups.filter((g) => g.keys);
-    const melodyGroups = keyGroups.length && keyGroups.length < groups.length ? groups.filter((g) => !g.keys) : [];
-    const handGroups = melodyGroups.length ? keyGroups : groups;
+    const melodyGroups = keyGroups.length && keyGroups.length < groups.length ? groups.filter((g) => !g.keys) : groups.filter((g) => g.found);
+    const handGroups = melodyGroups.length ? groups.filter((g) => !melodyGroups.includes(g)) : groups;
     const melodies = melodyGroups.map((g, k) => ({ id: P.melodyId(k), name: g.name || GM_FAMILY[g.program >> 3] || 'Melody', program: g.program }));
     // (two parts with the same name: numbered)
     for (const m of melodies) { const same = melodies.filter((x) => x.name === m.name); if (same.length > 1) m.name += ' ' + (same.indexOf(m) + 1); }
@@ -190,7 +193,7 @@
           hand: hand || (n.midi >= 60 ? 'R' : 'L'),
           vel: n.vel,
         });
-        raw.push({ midi: n.midi, on: n.onTick, off: n.offTick, hand: hand || (n.midi >= 60 ? 'R' : 'L') });
+        raw.push({ midi: n.midi, on: n.onTick, off: n.offTick, hand: hand || (n.midi >= 60 ? 'R' : 'L'), vel: n.vel });
       }
     });
     if (!notes.length) throw new Error('No notes found in this MIDI file.');
@@ -235,6 +238,8 @@
     }
     const song = { title: (tracks[0] && tracks[0].name) || '', notes, bars, info, tempoMap };
     if (melodies.length) song.melodies = melodies;
+    // the file as it is, in ticks, for the note editor (note-editor.js)
+    song.ticks = { tpq, notes: raw, tempos, timeSigs, keySigs, lyrics: syllables, pedal: pedalEvs.filter((e) => e.ch === 0 || pedalEvs.every((x) => x.ch !== 0)) };
     // the sustain pedal, where the file has it: held while any channel holds it
     if (pedalEvs.length) {
       pedalEvs.sort((a, b) => a.tick - b.tick);

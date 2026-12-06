@@ -95,7 +95,7 @@ Karambit is plain JavaScript (no framework or build step) running in Electron.
 | `js/export.js` | PDF, MIDI, MusicXML, Guitar Pro and lyrics export |
 | `js/lyrics-editor.js` | the lyrics editor |
 | `js/theory*.js` | the music theory pages |
-| `tools/transcribe/` | an optional tool that turns sung vocals into a melody MIDI |
+| `tools/transcribe/` | optional tools you install yourself: **Song to parts** splits a song and finds each instrument's notes with a model made for it (see `docs/better-note-detection.md`), and **Song to melody** turns sung vocals into a melody MIDI |
 
 ## Licences
 

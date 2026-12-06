@@ -80,6 +80,7 @@
 
     // Checks the file is readable, then stores it. Returns the new entry (with the parsed song).
     // opts.track / opts.part: one part of a Guitar Pro file (its index and name, added to the title)
+    // opts.custom: a song made or opened in the note editor, listed under Create
     async add(file, opts = {}) {
       const buf = opts.buf || (await file.arrayBuffer());
       const { kind, song } = await parseBuffer(buf, { name: file.name, track: opts.track });
@@ -97,6 +98,7 @@
         data: buf,
       };
       if (opts.track != null) entry.gpTrack = opts.track;
+      if (opts.custom) entry.custom = true; // (made in the note editor: listed under Create)
       await tx('readwrite', (s) => s.put(entry));
       return { entry, song };
     },
@@ -143,6 +145,31 @@
       await update(id, (entry) => { entry.gpTrack = track; });
     },
 
+    // Replace a MIDI song's notes with ones written in the note editor. The file as it was imported is kept
+    // (once), so the edits can be undone; lyrics edited in Karambit go, as the new file carries the words.
+    async saveNotes(id, buf, title) {
+      await update(id, (entry) => {
+        if (!entry.original) entry.original = { data: entry.data, fileName: entry.fileName, kind: entry.kind, lyricEdits: entry.lyricEdits || null, gpTrack: entry.gpTrack };
+        entry.data = buf;
+        entry.kind = 'midi';
+        if (!/\.midi?$/i.test(entry.fileName)) entry.fileName = entry.fileName.replace(/\.[^.]+$/, '') + '.mid';
+        if (title) entry.title = title;
+        delete entry.lyricEdits;
+        delete entry.gpTrack;
+      });
+    },
+    // Back to the file as it was imported, before any note edits
+    async restoreOriginal(id) {
+      await update(id, (entry) => {
+        const o = entry.original;
+        if (!o) return;
+        entry.data = o.data; entry.fileName = o.fileName; entry.kind = o.kind;
+        if (o.lyricEdits) entry.lyricEdits = o.lyricEdits;
+        if (o.gpTrack != null) entry.gpTrack = o.gpTrack;
+        delete entry.original;
+      });
+    },
+
     async rename(id, title) {
       await update(id, (entry) => { entry.title = title; });
     },
@@ -159,6 +186,12 @@
 
     async remove(id) {
       await tx('readwrite', (s) => s.delete(id));
+      // (and what the note editor keeps with it: the recordings, the found notes)
+      try {
+        const r = indexedDB.open('karambit-reference', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('audio', { keyPath: 'id' });
+        r.onsuccess = () => { const d = r.result; const t = d.transaction('audio', 'readwrite'); t.objectStore('audio').delete(IDBKeyRange.bound(id, id + '|\uffff')); t.oncomplete = t.onerror = () => d.close(); };
+      } catch (e) { /* nothing kept */ }
     },
   };
 })();

@@ -1,3 +1,20 @@
+# Song tools
+
+## Song to parts
+
+Splits a song into vocals, piano, bass, guitar and the rest, and finds each part's notes with a
+model made for it (CREPE for the voice, Transkun for the piano, with ByteDance's piano model as a
+backup, Basic Pitch for the others).
+Writes `Song parts/<song> - parts.mid` with a "Found: ..." track per part, which the editor opens
+as ghost notes. Setup and use are in [docs/better-note-detection.md](../../docs/better-note-detection.md).
+
+```powershell
+.venv\Scripts\python song_to_parts.py "C:\path\to\song.mp3"   (optional: --more 0.8, --piano bytedance)
+```
+
+- `song_to_parts.py`: the whole run (Demucs htdemucs_6s split, then each part's model)
+- `basic_pitch.mjs`: runs Basic Pitch in Node on one part, using the copy in `lib/basic-pitch`
+
 # Song → melody MIDI
 
 Turns the singing in a recording into a right-hand melody MIDI file to import into Karambit

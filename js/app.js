@@ -56,6 +56,7 @@
     S.origSong = song;
     S.baseSong = transposed(song); // (in the key chosen for it, if one was)
     S.play = new Set(['R', 'L']); // (each song starts with both hands, its other instruments played for you)
+    S.mode = 'listen'; // (each song opens in Listen, to hear it first)
     try {
       setupSong(false);
     } catch (err) {
@@ -1133,6 +1134,12 @@
     return out;
   }
   let partsShown = '';
+  // After S.play is changed from outside (the note editor keeps the parts you had on)
+  function refreshParts() {
+    if (S.song) { rebuildSteps(); seekTo(S.time); }
+    updateButtons();
+    loadSheet();
+  }
   function fillPartButtons() {
     const parts = songParts();
     const sig = parts.map((p) => p.id + p.label).join('|');
@@ -1211,14 +1218,19 @@
     const list = $('libSongs');
     let songs = [];
     try { songs = await P.Library.list(); } catch (e) { console.error(e); }
-    songs = songs.filter((x) => (x.instrument || 'piano') === S.instrument); // piano and guitar songs are kept apart
-    const gtr = S.instrument === 'guitar';
-    $('libHeading').textContent = gtr ? 'Your guitar songs' : 'Your piano songs';
-    $('libHint').innerHTML = gtr
+    const create = libView === 'create';
+    // piano and guitar songs are kept apart, and the songs made in the note editor have a place of their own
+    songs = songs.filter((x) => (create ? !!x.custom : !x.custom && (x.instrument || 'piano') === S.instrument));
+    const gtr = !create && S.instrument === 'guitar';
+    document.body.classList.toggle('lib-create', create);
+    $('libHeading').textContent = create ? 'Your creations' : gtr ? 'Your guitar songs' : 'Your piano songs';
+    $('libHint').innerHTML = create
+      ? 'Songs you write or fix up in the note editor: start one from nothing with <b>New song</b>, or open a MIDI file (such as a melody from Song-to-melody) with <b>Edit a MIDI file</b>. Copies saved with <b>Save as new</b> land here too.'
+      : gtr
       ? 'Import Guitar Pro tabs (.gp, .gpx, .gp5…), chord sheets (.txt, .cho: chords above the words, or ChordPro), MusicXML tabs (.mxl, .musicxml) or guitar MIDI (.mid). Karambit keeps its own copy. You can also drag files onto this window.'
       : 'Import MusicXML (.mxl, .musicxml) or MIDI (.mid) once and it stays here: Karambit keeps its own copy, so you can delete the downloaded file afterwards. You can also drag files onto this window.';
     $('libDemosHead').textContent = gtr ? 'Guitar practice' : 'Practice songs';
-    for (const b of $('libInst').children) b.classList.toggle('on', b.dataset.v === S.instrument);
+    for (const b of $('libInst').children) { const on = create ? b.dataset.v === 'create' : b.dataset.v === S.instrument; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
     const az = S.opts.libSort === 'az';
     document.querySelectorAll('#libSort button').forEach((b) => b.classList.toggle('on', b.dataset.v === (az ? 'az' : 'added')));
     libSongsCache = songs;
@@ -1230,6 +1242,7 @@
           <span class="badge ${s.kind === 'midi' ? 'midi' : s.kind === 'chords' ? 'gtr chords' : s.instrument === 'guitar' ? 'gtr' : ''}">${s.kind === 'midi' ? 'MIDI' : s.kind === 'chords' ? 'Chords' : (s.instrument === 'guitar' ? 'Tab' : 'Sheet music')}</span>
           <span class="name" title="${esc(s.fileName)}">${esc(s.title)}</span>
           ${inFolder && s.folder ? `<span class="meta">in ${esc(s.folder)}</span>` : ''}
+          ${create ? `<button class="del edit" data-edit="${s.id}" title="Open it in the note editor">✎ Edit</button>` : ''}
           <button class="del" data-move="${s.id}" title="Put this song in a folder">Move</button>
           <button class="del" data-rename="${s.id}" title="Change the name">Name</button>
           <button class="del trash" data-del="${s.id}" title="Remove from library" aria-label="Remove from library">${TRASH_SVG}</button>
@@ -1274,6 +1287,8 @@
     list.classList.toggle('grouped', az && songs.length > 0);
     if (!songs.length && libSongsCache.length) {
       list.innerHTML = '<div class="lib-empty">Every song is in a folder. Drag one here to take it out.</div>';
+    } else if (!songs.length && create) {
+      list.innerHTML = '<div class="lib-empty">Nothing here yet. Click <b>New song</b> to write one in the piano roll, or <b>Edit a MIDI file</b> to fix up a transcription.</div>';
     } else if (!songs.length) {
       list.innerHTML = gtr
         ? '<div class="lib-empty">Your guitar songs will show up here. Click <b>Import songs</b> or drag a chord sheet, a MusicXML tab or a guitar MIDI file onto this window.</div>'
@@ -1313,7 +1328,8 @@
   const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
   let libSongsCache = [], newFolderPending = false, newFolderFor = null;
   const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || '') || d; } catch (e) { return d; } };
-  const folderKey = () => (S.instrument === 'guitar' ? 'keyfall.gfolders' : 'keyfall.folders'); // each instrument has its own folders
+  const folderKey = () => (libView === 'create' ? 'keyfall.cfolders' : S.instrument === 'guitar' ? 'keyfall.gfolders' : 'keyfall.folders'); // each instrument (and Create) has its own folders
+  var libView = localStorage.getItem('keyfall.libView') === 'create' ? 'create' : null; // the Create tab of the library
   const storedFolders = () => readJSON(folderKey(), []);
   const saveFolders = (list) => localStorage.setItem(folderKey(), JSON.stringify([...new Set(list)]));
   const openFolders = () => new Set(readJSON('keyfall.openFolders', []));
@@ -1503,6 +1519,16 @@
       if (open.has(f)) open.delete(f); else open.add(f);
       saveOpen(open);
       renderLibrary();
+      return;
+    }
+    const ed = e.target.closest('[data-edit]');
+    if (ed) {
+      e.stopPropagation();
+      try {
+        const { entry, song } = await P.Library.open(ed.dataset.edit);
+        await loadSong(song, entry.title, 'lib:' + entry.id, entry.instrument || 'piano');
+        P.NoteEditor.open();
+      } catch (err) { console.error(err); showToast("Couldn't open that song: " + esc(err.message), 8000); }
       return;
     }
     const ren = e.target.closest('[data-rename]');
@@ -2009,7 +2035,15 @@
     // piano or guitar (the toolbar and the library both switch)
     const instClick = (e) => { const b = e.target.closest('button'); if (b) { setInstrument(b.dataset.v); b.blur(); } };
     $('instSeg').onclick = instClick;
-    $('libInst').onclick = instClick;
+    $('libInst').onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      libView = b.dataset.v === 'create' ? 'create' : null;
+      localStorage.setItem('keyfall.libView', libView || '');
+      if (libView) renderLibrary();
+      else { const same = b.dataset.v === S.instrument; setInstrument(b.dataset.v); if (same) renderLibrary(); }
+      b.blur();
+    };
     $('partSel').onchange = () => { setPart($('partSel').value); $('partSel').blur(); };
     $('partSel').addEventListener('keydown', (e) => e.stopPropagation()); // arrow keys pick a part, not move the song
     $('gViewSeg').onclick = (e) => { const b = e.target.closest('button'); if (b && S.gtr) { setGuitar({ view: b.dataset.v }); b.blur(); } };
@@ -2100,7 +2134,8 @@
     // Drag and drop
     let dragDepth = 0;
     const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-    window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; $('drop').hidden = false; });
+    const editing = () => P.NoteEditor && P.NoteEditor.isOpen; // (the note editor takes recordings dropped on it)
+    window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; $('drop').textContent = editing() ? 'Drop a recording of the song' : 'Drop your song file'; $('drop').hidden = false; });
     window.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; $('drop').hidden = true; } });
     window.addEventListener('dragover', (e) => e.preventDefault());
     window.addEventListener('drop', (e) => {
@@ -2108,7 +2143,8 @@
       dragDepth = 0;
       $('drop').hidden = true;
       const files = [...e.dataTransfer.files];
-      if (files.length) importFiles(files);
+      if (files.length && editing()) P.NoteEditor.dropFiles(files);
+      else if (files.length) importFiles(files);
     });
   }
 
@@ -2205,8 +2241,8 @@
     else P.Input.pollMic(micTargets(), performance.now() / 1000, S.range);
   }, 25);
   showLibrary(true);
-  P.app = { loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, setSheetMin, sizeSheet, state: S, saveOpts,
-    chordNeed, setGuitar, setInstrument, partList, startMic, stopMic, applyMonitor, esc, setPart, startCalibration, pedalDur, setTranspose };
+  P.app = { renderLibrary, showLibrary, loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, setSheetMin, sizeSheet, state: S, saveOpts,
+    chordNeed, setGuitar, setInstrument, partList, startMic, stopMic, applyMonitor, esc, setPart, startCalibration, pedalDur, setTranspose, refreshParts };
   if (P.LyricsEditor) P.LyricsEditor.wire();
   else window.addEventListener('DOMContentLoaded', () => P.LyricsEditor && P.LyricsEditor.wire());
   window.addEventListener('DOMContentLoaded', () => P.Theory && P.Theory.wire());
