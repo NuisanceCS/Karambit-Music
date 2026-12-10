@@ -1,7 +1,7 @@
 {
   "name": "karambit",
   "productName": "Karambit",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "license": "GPL-3.0-only",
   "description": "Piano and guitar practice: sheet music and tabs become falling notes that wait for you to play them.",
   "main": "desktop/main.js",
