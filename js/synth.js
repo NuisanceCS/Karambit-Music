@@ -3,7 +3,7 @@
 // and recorded guitars (samples/guitar-*/, see samples/GUITAR-SOURCES.txt).
 (function () {
   const P = (window.PIANO = window.PIANO || {});
-  let ctx = null, master = null, noiseBuf = null;
+  let ctx = null, master = null, live = null, noiseBuf = null;
   let level = 0.8; // master gain: 0.8 at full volume
   const held = new Map(); // midi -> voice (for keys held down)
   const ringing = new Map(); // midi -> voice (keys let go while the sustain pedal holds them)
@@ -19,6 +19,21 @@
       master.gain.value = level;
       master.connect(comp);
       comp.connect(ctx.destination);
+      // Notes you play yourself (computer keys, a MIDI keyboard) skip the compressor: it looks 6 ms ahead, which
+      // is felt when playing. A soft limiter with no delay keeps big chords from clipping instead (below 0.7 it
+      // changes nothing; the compressor hardly changes how loud single notes and chords are either).
+      live = ctx.createGain();
+      live.gain.value = level;
+      const pre = ctx.createGain(), lim = ctx.createWaveShaper();
+      pre.gain.value = 0.5; // (the curve covers -2..2)
+      const n = 2049, curve = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const u = ((i / (n - 1)) * 2 - 1) * 2, a = Math.abs(u);
+        curve[i] = a <= 0.7 ? u : Math.sign(u) * (0.7 + 0.3 * Math.tanh((a - 0.7) / 0.3));
+      }
+      lim.curve = curve;
+      lim.oversample = 'none';
+      live.connect(pre).connect(lim).connect(ctx.destination);
     }
     if (ctx.state === 'suspended') ctx.resume();
     return ctx;
@@ -199,7 +214,16 @@
   // One recording every 3 keys (A, C, D#, F# from A0 to C8); notes in between are pitched from the nearest.
   const SAMPLE_NAMES = ['A0', 'C1', 'Ds1', 'Fs1', 'A1', 'C2', 'Ds2', 'Fs2', 'A2', 'C3', 'Ds3', 'Fs3', 'A3', 'C4', 'Ds4', 'Fs4',
     'A4', 'C5', 'Ds5', 'Fs5', 'A5', 'C6', 'Ds6', 'Fs6', 'A6', 'C7', 'Ds7', 'Fs7', 'A7', 'C8'];
-  const sampled = { buffers: new Map(), state: 'none', promise: null }; // state: none | loading | ready | missing
+  const sampled = { buffers: new Map(), starts: new Map(), state: 'none', promise: null }; // state: none | loading | ready | missing
+  // Where the sound starts in a recording: they begin with 4 to 20 ms of silence, which would be heard as a delay
+  // when playing. Playback starts 1 ms before the first sound, so the attack is kept whole.
+  function soundStart(buf) {
+    const d = buf.getChannelData(0), n = Math.min(d.length, Math.round(buf.sampleRate * 0.5));
+    let peak = 0;
+    for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
+    for (let i = 0; i < n; i++) if (Math.abs(d[i]) > peak * 0.01) return Math.max(0, i / buf.sampleRate - 0.001);
+    return 0;
+  }
   function loadSamples(onProgress) {
     if (sampled.promise) return sampled.promise;
     ensure();
@@ -210,6 +234,7 @@
       if (!r.ok) throw new Error('missing ' + name);
       const buf = await ctx.decodeAudioData(await r.arrayBuffer());
       sampled.buffers.set(21 + i * 3, buf);
+      sampled.starts.set(21 + i * 3, soundStart(buf));
       onProgress && onProgress(++done / SAMPLE_NAMES.length);
     })).then(() => { sampled.state = 'ready'; return true; })
       .catch((e) => { console.warn('Recorded piano not available:', e.message); sampled.state = 'missing'; sampled.promise = null; sampled.buffers.clear(); return false; });
@@ -229,8 +254,9 @@
     const g = ctx.createGain();
     g.gain.value = 0.25 + 0.95 * v;
     src.connect(lp).connect(g).connect(out);
-    src.start(t);
-    return { sources: [src], length: buf.duration / src.playbackRate.value };
+    const from = sampled.starts.get(base) || 0;
+    src.start(t, from);
+    return { sources: [src], length: (buf.duration - from) / src.playbackRate.value };
   }
 
   // ---------------------------------------------------------------- guitars (plucked strings)
@@ -329,7 +355,7 @@
         const d = buf.getChannelData(c);
         for (let i = 0, n = Math.min(d.length, buf.sampleRate * 0.4); i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
       }
-      st.buffers.set(midiOfName(name), { buf, norm: peak > 0.01 ? 0.6 / peak : 1 });
+      st.buffers.set(midiOfName(name), { buf, norm: peak > 0.01 ? 0.6 / peak : 1, from: soundStart(buf) });
     })).then(() => { st.list = [...st.buffers.keys()].sort((a, b) => a - b); st.state = 'ready'; return true; })
       .catch((e) => { console.warn('Recorded guitar not available:', e.message); st.state = 'missing'; st.promise = null; st.buffers.clear(); return false; });
     return st.promise;
@@ -341,7 +367,7 @@
       if (!st || st.state !== 'ready') return synth(m, vel, t, out);
       let base = st.list[0]; // the nearest recording (the lower one on a tie: pitching up sounds more natural)
       for (const x of st.list) if (Math.abs(x - m) < Math.abs(base - m)) base = x;
-      const { buf, norm } = st.buffers.get(base);
+      const { buf, norm, from } = st.buffers.get(base);
       const src = ctx.createBufferSource();
       src.buffer = buf;
       src.playbackRate.value = Math.pow(2, (m - base) / 12);
@@ -352,8 +378,8 @@
       const g = ctx.createGain();
       g.gain.value = norm * 0.9 * (GTR_SAMPLES[kind].gain || 1) * (0.35 + 0.75 * v);
       src.connect(lp).connect(g).connect(out);
-      src.start(t);
-      return { sources: [src], length: buf.duration / src.playbackRate.value };
+      src.start(t, from);
+      return { sources: [src], length: (buf.duration - from) / src.playbackRate.value };
     };
   };
 
@@ -371,8 +397,9 @@
     return w;
   }
   function heavyAmp(c, dest) {
-    let a = amps.get(c);
-    if (a && a.dest === dest) return a.input;
+    let byDest = amps.get(c);
+    if (!byDest) amps.set(c, (byDest = new Map()));
+    if (byDest.has(dest)) return byDest.get(dest);
     const node = (type, f, g, q) => { const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; if (g != null) b.gain.value = g; if (q != null) b.Q.value = q; return b; };
     const input = c.createGain();
     const chain = [
@@ -396,7 +423,7 @@
     let n = input;
     for (const x of chain) n = n.connect(x);
     n.connect(dest);
-    amps.set(c, { dest, input });
+    byDest.set(dest, input);
     return input;
   }
 
@@ -417,12 +444,14 @@
   // which guitar's recordings a voice plays (the heavy guitar plays the clean electric's through its amp)
   const sampleKind = (key) => (VOICES[key] && VOICES[key].samples) || (GTR_SAMPLES[key] ? key : null);
 
-  function makeVoice(midi, vel, when) {
+  // `now`: a note you're playing yourself, heard straight away (and through the no-delay `live` path)
+  function makeVoice(midi, vel, when, now) {
     ensure();
-    const t = Math.max(ctx.currentTime, when || 0) + 0.002;
+    const t = now ? ctx.currentTime : Math.max(ctx.currentTime, when || 0) + 0.002;
     const env = ctx.createGain(); // overall level, used to let go of the key
     const V = VOICES[current] || VOICES.piano;
-    env.connect(V.bus ? V.bus(ctx, master) : master);
+    const dest = now ? live : master;
+    env.connect(V.bus ? V.bus(ctx, dest) : dest);
     const made = V.make(midi, vel, t, env);
     const stopAt = (when) => made.sources.forEach((s) => { try { s.stop(when); } catch (e) {} });
     let releaseAt = Infinity;
@@ -506,6 +535,7 @@
     setVolume(v) {
       level = 0.8 * Math.max(0, Math.min(1, v));
       if (master) master.gain.setTargetAtTime(level, ctx.currentTime, 0.02);
+      if (live) live.gain.setTargetAtTime(level, ctx.currentTime, 0.02);
     },
     get output() { ensure(); return master; }, // used by the self-test to feed the synth into the "microphone"
     voices: Object.fromEntries(Object.entries(VOICES).map(([k, v]) => [k, v.name])),
@@ -546,7 +576,7 @@
     noteOn(midi, vel = 90) {
       if (held.has(midi)) held.get(midi).release();
       if (ringing.has(midi)) { ringing.get(midi).release(); ringing.delete(midi); } // struck again: the old one stops
-      held.set(midi, makeVoice(midi, vel));
+      held.set(midi, makeVoice(midi, vel, 0, true));
     },
     // Let go of a key; `ring` (seconds) keeps it sounding that much longer, as if the sustain pedal held it
     noteOff(midi, ring = 0) {

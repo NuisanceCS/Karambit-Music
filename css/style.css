@@ -129,6 +129,8 @@ body.home .tb-practice, body.home #progress, body.home #videoBtn, body.home #not
 .mic-pill.on + .input-caret { border-color: rgba(61, 220, 132, 0.6); color: var(--good); }
 .input-pop { position: absolute; top: calc(100% + 8px); right: -40px; z-index: 45; }
 .ip-card { width: 320px; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 11px; background: #1d2029; border: 1px solid #2f3442; border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+.ip-midi { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid #2f3442; }
+.ip-midi[hidden] { display: none; }
 .ip-h { font-size: 13px; font-weight: 700; color: var(--text); }
 .ip-card .part-sel { max-width: none; width: 100%; }
 .ip-card .seg { align-self: flex-start; }
@@ -540,6 +542,10 @@ p.th-dim { margin: 4px 0 12px; }
 .mm-sep { height: 1px; margin: 5px 4px; background: var(--line); }
 
 /* Folders and songs side by side (stacked on narrow windows) */
+.lib-lost { display: flex; align-items: center; gap: 16px; padding: 12px 16px; margin-bottom: 18px; border-radius: 10px; background: rgba(240, 160, 60, 0.12); border: 1px solid rgba(240, 160, 60, 0.55); line-height: 1.45; }
+.lib-lost[hidden] { display: none; }
+.lib-lost > div { flex: 1; }
+.lib-lost button { flex: none; }
 .lib-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 52px; margin-top: 22px; align-items: start; }
 .lib-col-head { display: flex; align-items: center; gap: 10px; min-height: 32px; margin-bottom: 10px; }
 .lib-col-head h3 { margin: 0; font-size: 16px; }

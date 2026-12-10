@@ -62,11 +62,36 @@
   }
   const instrumentOf = (song) => (song.guitar || song.chordOnly ? 'guitar' : 'piano');
 
+  // Did the library open? Now and then the saved library fails to open when the app starts and an empty one
+  // stands in for it (the songs are still on disk; starting the app again opens them). The desktop app keeps a
+  // note of how many songs there were, outside this storage: an empty library where there were songs is that.
+  const desk = window.karambitDesktop;
+  let lost = null, marked = -1;
+  function checkLoaded(count) {
+    if (!desk || !desk.libCheck || lost) return;
+    if (count === 0) {
+      const { mark, diskBytes } = desk.libCheck();
+      if (mark ? mark.count > 0 : diskBytes > 300000) { lost = { expected: mark ? mark.count : null }; return; }
+    }
+    note(count);
+  }
+  function note(count) {
+    if (!desk || !desk.libMark || lost || count === marked) return;
+    marked = count;
+    desk.libMark(count);
+  }
+  const countNow = () => tx('readonly', (s) => s.count());
+
   P.Library = {
     parseBuffer,
 
     async list() {
-      const all = await tx('readonly', (s) => s.getAll());
+      let all;
+      try { all = await tx('readonly', (s) => s.getAll()); } catch (e) {
+        // (the saved library couldn't be opened at all, e.g. while another copy of Karambit has it open)
+        if (!lost) { const c = desk && desk.libCheck ? desk.libCheck() : null; lost = { expected: c && c.mark ? c.mark.count : null }; }
+        throw e;
+      }
       // One-time update: songs imported before v0.2 were named from inside the file (often just
       // "Piano"); name them after the file instead.
       for (const e of all) {
@@ -75,8 +100,12 @@
         e.fileTitle = true;
         await update(e.id, (x) => { x.title = e.title; x.fileTitle = true; });
       }
+      checkLoaded(all.length);
       return all.map(({ data, ...meta }) => meta).sort((a, b) => (b.lastPlayed || b.added) - (a.lastPlayed || a.added));
     },
+    // The library didn't open this time: { expected: how many songs it had (or null) }, else null
+    get lost() { return lost; },
+    reopen() { if (desk && desk.relaunch) desk.relaunch(); else location.reload(); },
 
     // Checks the file is readable, then stores it. Returns the new entry (with the parsed song).
     // opts.track / opts.part: one part of a Guitar Pro file (its index and name, added to the title)
@@ -100,6 +129,7 @@
       if (opts.track != null) entry.gpTrack = opts.track;
       if (opts.custom) entry.custom = true; // (made in the note editor: listed under Create)
       await tx('readwrite', (s) => s.put(entry));
+      note(await countNow());
       return { entry, song };
     },
 
@@ -186,6 +216,7 @@
 
     async remove(id) {
       await tx('readwrite', (s) => s.delete(id));
+      note(await countNow()); // (so emptying the library on purpose isn't taken for one that didn't open)
       // (and what the note editor keeps with it: the recordings, the found notes)
       try {
         const r = indexedDB.open('karambit-reference', 1);

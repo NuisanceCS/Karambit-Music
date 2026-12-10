@@ -4,7 +4,7 @@
 //   3. The computer keyboard (for trying things out without a piano)
 (function () {
   const P = (window.PIANO = window.PIANO || {});
-  let H = { noteOn() {}, noteOff() {}, midiStatus() {} };
+  let H = { noteOn() {}, noteOff() {}, midiStatus() {}, pedal() {} };
 
   // ------------------------------------------------------------ Web MIDI
   let midiAccess = null;
@@ -23,6 +23,7 @@
     const type = st & 0xf0;
     if (type === 0x90 && d2 > 0) H.noteOn(d1, d2, 'midi');
     else if (type === 0x80 || (type === 0x90 && d2 === 0)) H.noteOff(d1, 'midi');
+    else if (type === 0xb0 && d1 === 64) H.pedal(d2 >= 64); // the keyboard's sustain pedal
   }
 
   async function enableMidi() {

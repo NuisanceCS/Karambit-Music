@@ -34,8 +34,19 @@
     $('micBtn').title = 'Listening to ' + name + '. Click to stop listening';
   }
 
+  // A MIDI keyboard connected: a switch to hear it through Karambit (out of the computer's headphones)
+  const midiNames = () => st().midiNames || [];
+  function fillMidi() {
+    const names = midiNames(), on = !!st().opts.midiSound;
+    $('ipMidi').hidden = !names.length;
+    $('ipMidiName').textContent = names.join(', ');
+    $('ipMidiSound').classList.toggle('on', on);
+    $('ipMidiSound').setAttribute('aria-checked', String(on));
+  }
+
   async function fill() {
     const S = st(), gtr = S.instrument === 'guitar';
+    fillMidi();
     await loadDevices();
     const sel = $('ipDevice');
     sel.innerHTML = '';
@@ -90,8 +101,9 @@
     $('inputBtn').classList.add('open');
     $('inputBtn').setAttribute('aria-expanded', 'true');
     await fill();
-    // the device names and the meters need listening on
-    if (!P.Input.mic.on) {
+    // the device names and the meters need listening on (but not when a MIDI keyboard on the piano is how
+    // you're heard: the mic was turned off for it)
+    if (!P.Input.mic.on && !(midiNames().length && st().instrument === 'piano')) {
       try { await P.app.startMic(); await fill(); } catch (err) { $('ipHint').textContent = "Listening couldn't start: " + err.message + '. Check that Karambit is allowed to use the microphone.'; }
     }
     cancelAnimationFrame(raf);
@@ -125,6 +137,7 @@
     };
     slide('ipSens', 'sens', 'optSens');
     slide('ipLeeway', 'leeway', 'optLeeway');
+    $('ipMidiSound').onclick = () => { P.app.setMidiSound(!st().opts.midiSound); $('ipMidiSound').blur(); fillMidi(); };
     $('ipGtrSetup').onclick = () => { hide(); if (P.GuitarPanel) P.GuitarPanel.show(); };
     document.addEventListener('pointerdown', (e) => { if (open && !e.target.closest('#inputBox')) hide(); });
     window.addEventListener('keydown', (e) => { if (open && e.code === 'Escape') { hide(); e.stopImmediatePropagation(); } }, true);
@@ -134,6 +147,6 @@
     }
   }
 
-  P.InputMenu = { wire, label, show, hide, shortName, get open() { return open; } };
+  P.InputMenu = { wire, label, show, hide, shortName, refresh: fillMidi, get open() { return open; } };
   wire(); // (this script loads at the end of the page, after the toolbar)
 })();

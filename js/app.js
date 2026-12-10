@@ -23,7 +23,7 @@
     stats: { hits: 0, wrong: 0, missed: 0 },
     markers: [],       // saved spots to jump back to (song seconds)
     chords: [],        // chord changes in the song, for the labels next to falling notes
-    opts: { names: true, chords: true, other: false, mySound: true, octave: false, fit: false, sheet: true, sens: 5, leeway: 40, bandOn: true, bandVol: 100, gHand: 'R', gHearBoth: false, pedal: false, sound: 'grand', lyrics: true, volume: 100, muted: false, sheetScale: 1, sheetMin: false, libSort: 'added', numerals: true, glow: true,
+    opts: { names: true, chords: true, other: false, mySound: true, midiSound: false, octave: false, fit: false, sheet: true, sens: 5, leeway: 40, bandOn: true, bandVol: 100, gHand: 'R', gHearBoth: false, pedal: false, sound: 'grand', lyrics: true, volume: 100, muted: false, sheetScale: 1, sheetMin: false, libSort: 'added', numerals: true, glow: true,
       // guitar: which instrument is out, its tuning, frets shown, sound, view, input and monitoring
       instrument: 'piano', gTuning: null, gFrets: 22, gSound: 'acoustic', gView: 'notes', gPatterns: {}, gLatency: 0,
       micDevice: '', micChannel: 'both', gMonitor: false, gTone: 'clean', gMonVol: 70 },
@@ -920,8 +920,29 @@
     st.push(S.time);
     if (st.length > 64) st.shift();
   }
+  // A MIDI keyboard heard through Karambit (Hear it through Karambit, in the menu by the Mic button): its keys
+  // play Karambit's sound, so it comes out of the computer's headphones. The keyboard's sustain pedal holds them.
+  const midiDown = new Set(), midiSustained = new Set();
+  let midiPedal = false;
+  function midiPedalChange(down) {
+    midiPedal = down;
+    if (down) return;
+    for (const m of midiSustained) if (!midiDown.has(m)) P.Synth.noteOff(m);
+    midiSustained.clear();
+  }
+  function setMidiSound(on) {
+    S.opts.midiSound = !!on;
+    saveOpts();
+    if (!on) { for (const m of new Set([...midiDown, ...midiSustained])) P.Synth.noteOff(m); midiSustained.clear(); }
+  }
+
   function onNoteOn(midi, vel, source) {
     if (source === 'keys' && S.opts.mySound) P.Synth.noteOn(midi, vel);
+    if (source === 'midi') {
+      midiDown.add(midi);
+      midiSustained.delete(midi);
+      if (S.opts.midiSound) P.Synth.noteOn(midi, vel);
+    }
     if (source !== 'mic' && source !== 'mic-any') noteStrum();
     if (P.Theory && P.Theory.onNote(midi, source)) return; // the theory page's practice tools are listening
     const judging = S.song && S.mode !== 'listen' && !S.finished;
@@ -966,6 +987,10 @@
 
   function onNoteOff(midi, source) {
     if (source === 'keys') P.Synth.noteOff(midi, pedalOn() ? pedalRing() : 0);
+    if (source === 'midi') {
+      midiDown.delete(midi);
+      if (S.opts.midiSound) { if (midiPedal) midiSustained.add(midi); else P.Synth.noteOff(midi); }
+    }
     S.held.delete(midi);
   }
 
@@ -1310,6 +1335,9 @@
     const list = $('libSongs');
     let songs = [];
     try { songs = await P.Library.list(); } catch (e) { console.error(e); }
+    const lost = P.Library.lost;
+    $('libLost').hidden = !lost;
+    if (lost) $('libLostText').textContent = 'Your ' + (lost.expected ? lost.expected + ' songs are' : 'songs are') + " still saved: Karambit just couldn't open them this time.";
     const create = libView === 'create';
     // piano and guitar songs are kept apart, and the songs made in the note editor have a place of their own
     songs = songs.filter((x) => (create ? !!x.custom : !x.custom && (x.instrument || 'piano') === S.instrument));
@@ -1985,6 +2013,7 @@
     $('libraryBtn').onclick = () => { $('libraryBtn').blur(); const open = !$('library').classList.contains('hidden'); if (open && !S.song) return; showLibrary(!open); };
     $('libClose').onclick = () => showLibrary(false);
     wireFolders();
+    $('libLostBtn').onclick = () => P.Library.reopen();
     $('libSort').onclick = (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -2365,6 +2394,7 @@
   P.Input.init({
     noteOn: onNoteOn,
     noteOff: onNoteOff,
+    pedal: midiPedalChange,
     midiStatus(names, err) {
       $('midiStatus').textContent = names ? 'MIDI: ' + names : '';
       $('midiStatus').title = err || '';
@@ -2373,9 +2403,15 @@
       const now = names ? names.split(', ') : [];
       const fresh = now.filter((n) => !midiSeen.has(n));
       midiSeen = new Set(now);
-      if (fresh.length && P.Input.mic.on && S.instrument === 'piano') {
-        stopMic();
-        showToast('MIDI keyboard found: ' + esc(fresh.join(', ')) + '. The mic is off now, since the keyboard is heard directly. Press Mic to turn it back on.', 6000);
+      S.midiNames = now;
+      if (P.InputMenu && P.InputMenu.open) P.InputMenu.refresh();
+      if (fresh.length && S.instrument === 'piano') {
+        const micWasOn = P.Input.mic.on;
+        if (micWasOn) stopMic();
+        const parts = ['MIDI keyboard found: ' + esc(fresh.join(', ')) + '.'];
+        if (micWasOn) parts.push('The mic is off now, since the keyboard is heard directly. Press Mic to turn it back on.');
+        if (!S.opts.midiSound) parts.push('To hear it in your headphones, open the arrow next to Mic.');
+        if (parts.length > 1) showToast(parts.join(' '), 7000);
       }
     },
     octave(base) { showToast('Computer keys now start at ' + P.noteName(base), 1500); },
@@ -2401,7 +2437,7 @@
     else P.Input.pollMic(micTargets(), performance.now() / 1000, S.range);
   }, 25);
   showLibrary(true);
-  P.app = { shownSong, renderLibrary, showLibrary, loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, setSheetMin, sizeSheet, state: S, saveOpts,
+  P.app = { setMidiSound, shownSong, renderLibrary, showLibrary, loadSong, importFiles, seekTo, restart, onNoteOn, onNoteOff, togglePlay, showToast, setSheetMin, sizeSheet, state: S, saveOpts,
     chordNeed, setGuitar, setInstrument, partList, startMic, stopMic, applyMonitor, esc, setPart, startCalibration, pedalDur, setTranspose, refreshParts };
   if (P.LyricsEditor) P.LyricsEditor.wire();
   else window.addEventListener('DOMContentLoaded', () => P.LyricsEditor && P.LyricsEditor.wire());

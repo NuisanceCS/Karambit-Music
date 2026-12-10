@@ -9,6 +9,17 @@ const fs = require('fs');
 const oldData = path.join(app.getPath('appData'), 'Keyfall');
 if (fs.existsSync(oldData)) app.setPath('userData', oldData);
 
+// Only one Karambit at a time: a second copy can't open the saved songs and settings (the first one has them
+// open) and would come up empty. Opening Karambit again brings the open window to the front instead.
+if (!app.requestSingleInstanceLock()) app.exit(0);
+app.on('second-instance', (e, argv) => {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (!win || argv.includes('--background')) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
+
 const isMac = process.platform === 'darwin';
 // `npm start` (not an installed build) is test mode: open on the second monitor without stealing focus,
 // and allow Claude's test scripts to look inside the running app on a local-only port.
@@ -96,6 +107,26 @@ app.whenReady().then(async () => {
 
   ipcMain.on('karambit:version', (e) => { e.returnValue = app.getVersion(); });
 
+  // A check that the song library opened: how many songs it last had is kept in a small file of its own, outside
+  // the page's storage (so it's still there when that storage fails to open and comes up empty). Before the first
+  // note is written, the size of the saved library's files on disk stands in for it.
+  const markFile = path.join(app.getPath('userData'), 'library-mark.json');
+  ipcMain.on('karambit:libCheck', (e) => {
+    let mark = null, diskBytes = 0;
+    try { mark = JSON.parse(fs.readFileSync(markFile, 'utf8')); } catch (err) { /* no note yet */ }
+    try {
+      const dir = path.join(app.getPath('userData'), 'IndexedDB', 'file__0.indexeddb.leveldb');
+      for (const f of fs.readdirSync(dir)) if (/\.(ldb|log)$/.test(f)) diskBytes += fs.statSync(path.join(dir, f)).size;
+    } catch (err) { /* no library yet */ }
+    e.returnValue = { mark, diskBytes };
+  });
+  ipcMain.on('karambit:libMark', (e, count) => {
+    try { fs.writeFileSync(markFile, JSON.stringify({ count: Math.max(0, count | 0), at: Date.now() })); } catch (err) { /* not kept */ }
+    e.returnValue = true;
+  });
+  // Close and start again (the library gets a fresh try at opening)
+  ipcMain.on('karambit:relaunch', () => { app.relaunch(); app.exit(0); });
+
   // Sheet music and tab saved as a PDF (from the Score page): the page's print layout, into Downloads
   ipcMain.handle('karambit:savePdf', async (e, name) => {
     const data = await e.sender.printToPDF({ printBackground: true, preferCSSPageSize: true });
@@ -111,4 +142,11 @@ app.whenReady().then(async () => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
-app.on('window-all-closed', () => { if (!isMac) app.quit(); });
+// Closing the window quits Karambit for good (not on a Mac, where apps stay in the Dock). If anything holds the
+// quit up (a sound or the mic still shutting down), it ends anyway after 3 seconds, so no copy is left running
+// unseen with your songs open.
+app.on('window-all-closed', () => {
+  if (isMac) return;
+  app.quit();
+  setTimeout(() => app.exit(0), 3000).unref();
+});

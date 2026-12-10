@@ -54,6 +54,13 @@
       </button>
       <div id="inputPop" class="input-pop" hidden>
         <div class="ip-card" role="dialog" aria-label="Listen to">
+          <div id="ipMidi" class="ip-midi" hidden>
+            <div class="band-top">
+              <div><div class="ip-h">Hear your keyboard here</div><div id="ipMidiName" class="band-sub"></div></div>
+              <button id="ipMidiSound" class="switch" role="switch" aria-checked="false" aria-label="Hear the MIDI keyboard through Karambit"><i></i></button>
+            </div>
+            <p class="ip-hint">Plays what you press with Karambit's piano, out of your headphones or speakers. Turn the keyboard's own volume down.</p>
+          </div>
           <div class="ip-h">Listen to</div>
           <select id="ipDevice" class="part-sel" aria-label="Input device"></select>
           <div id="ipChan" class="seg" aria-label="Which input of the device"><button data-v="both">Both inputs</button><button data-v="1">Input 1</button><button data-v="2">Input 2</button></div>
@@ -374,6 +381,10 @@
   <div class="lib-inner">
     <div class="lib-head">
       <div>
+        <div id="libLost" class="lib-lost" hidden>
+          <div><b>Your library didn't open.</b> <span id="libLostText">Your songs are still saved: Karambit just couldn't open them this time.</span> Reopen Karambit to load them. Anything added before then won't be kept.</div>
+          <button id="libLostBtn" class="primary">Reopen Karambit</button>
+        </div>
         <h2 id="libHeading">Your songs</h2>
         <p id="libHint" class="hint">Import MusicXML (.mxl, .musicxml) or MIDI (.mid) once and it stays here: Karambit keeps its own copy, so you can delete the downloaded file afterwards. You can also drag files onto this window.</p>
       </div>
